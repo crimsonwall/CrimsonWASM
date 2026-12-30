@@ -22,6 +22,9 @@ import com.crimsonwall.crimsonwasm.capture.CaptureWorker;
 import com.crimsonwall.crimsonwasm.capture.Effects;
 import com.crimsonwall.crimsonwasm.capture.Intake;
 import com.crimsonwall.crimsonwasm.engine.WasmEngine;
+import com.crimsonwall.crimsonwasm.osv.HttpOsvTransport;
+import com.crimsonwall.crimsonwasm.osv.OsvCache;
+import com.crimsonwall.crimsonwasm.osv.OsvClient;
 import com.crimsonwall.crimsonwasm.model.AnalysisResult;
 import com.crimsonwall.crimsonwasm.model.Finding;
 import com.crimsonwall.crimsonwasm.model.ModuleKind;
@@ -66,6 +69,7 @@ public final class WasmCore {
     private final Inventory inventory = new Inventory();
     private final ResultCache cache = new ResultCache();
     private final WasmEngine engine = new WasmEngine();
+    private final OsvClient osv;
     private final Set<String> knownUrls = ConcurrentHashMap.newKeySet();
     private final AtomicLong generation = new AtomicLong();
     private final CaptureWorker worker;
@@ -82,6 +86,10 @@ public final class WasmCore {
      */
     public WasmCore(Path home, Effects effects, IntFunction<byte[]> historyBytes) {
         this.settings = new WasmSettings(home);
+        this.osv =
+                new OsvClient(
+                        new HttpOsvTransport(8000),
+                        new OsvCache(home.resolve("osv-cache.json"), settings.osvCacheDays()));
         this.rules = new SecretRules(home);
         this.effects = effects;
         this.historyBytes = historyBytes;
@@ -254,6 +262,20 @@ public final class WasmCore {
         } else {
             fill(entry, result);
             cache.put(sha, result);
+            if (settings.osvEnabled()) {
+                // Check each component version against the OSV database. The call uses a cache.
+                // One bad lookup must not stop the analysis.
+                try {
+                    List<Finding> vulnerabilities = osv.lookup(result);
+                    if (!vulnerabilities.isEmpty()) {
+                        List<Finding> all = new ArrayList<>(entry.findings());
+                        all.addAll(vulnerabilities);
+                        entry.setFindings(all);
+                    }
+                } catch (RuntimeException e) {
+                    LOGGER.debug("OSV lookup failed for {}: {}", sha, e.getMessage());
+                }
+            }
         }
         addCaptureWarnings(entry, job);
         fileStore.write(sha, data);

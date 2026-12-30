@@ -2,6 +2,14 @@
 
 All notable changes to CrimsonWasm are documented in this file.
 
+## [0.1.1] - 2026-12-30
+
+### Added
+- Known-vulnerability lookup against api.osv.dev for Rust, Go, npm and NuGet components. New alert
+  60700-8. The lookup is on by default and you can turn it off in the options.
+- Answers are cached on disk (7 days by default), including clean answers. After a failed request
+  the add-on sends no new request for 5 minutes.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

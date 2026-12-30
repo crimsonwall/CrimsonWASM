@@ -189,6 +189,22 @@ public final class WasmSettings {
         put("masking", value);
     }
 
+    public boolean osvEnabled() {
+        return flag("osv.enabled", true);
+    }
+
+    public void setOsvEnabled(boolean value) {
+        put("osv.enabled", value);
+    }
+
+    public int osvCacheDays() {
+        return number("osv.cacheDays", 7, 1, 365);
+    }
+
+    public void setOsvCacheDays(int value) {
+        put("osv.cacheDays", value);
+    }
+
     public boolean darkTheme() {
         return flag("darkTheme", true);
     }

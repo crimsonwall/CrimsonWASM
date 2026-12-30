@@ -47,6 +47,7 @@ public final class AlertFactory {
             case INTERNAL_HOST -> FindingCategory.INTERNAL_HOST;
             case VERSION -> FindingCategory.VERSION;
             case MODULE -> FindingCategory.MODULE;
+            case VULNERABILITY -> FindingCategory.VULNERABILITY;
         };
     }
 
@@ -108,6 +109,10 @@ public final class AlertFactory {
                         .append(masker.mask(f.maskedEvidence()));
                 if (f.offset() >= 0) {
                     info.append(" (offset ").append(f.offset()).append(')');
+                }
+                // The advisory ids tell the reader what to fix. They hold no secret.
+                if (type == AlertType.VULNERABILITY) {
+                    info.append("\n  ").append(f.detail());
                 }
             }
             if (findings.size() > MAX_ITEMS) {

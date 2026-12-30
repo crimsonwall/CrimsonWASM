@@ -27,7 +27,8 @@ public enum AlertType {
     SOURCE_MAP(4, Alert.RISK_LOW, Alert.CONFIDENCE_HIGH, 540),
     BUILD_PATH(5, Alert.RISK_LOW, Alert.CONFIDENCE_MEDIUM, 200),
     INTERNAL_HOST(6, Alert.RISK_LOW, Alert.CONFIDENCE_MEDIUM, 200),
-    VERSION(7, Alert.RISK_INFO, Alert.CONFIDENCE_HIGH, 200);
+    VERSION(7, Alert.RISK_INFO, Alert.CONFIDENCE_HIGH, 200),
+    VULNERABILITY(8, Alert.RISK_HIGH, Alert.CONFIDENCE_MEDIUM, 1395);
 
     private final int number;
     private final int risk;

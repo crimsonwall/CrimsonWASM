@@ -74,6 +74,8 @@ public class OptionsWasmPanel extends AbstractParamPanel {
     private final JCheckBox derived = new JCheckBox(Msg.get("options.derived"));
     private final JCheckBox masking = new JCheckBox(Msg.get("options.masking"));
     private final JCheckBox dark = new JCheckBox(Msg.get("options.dark"));
+    private final JCheckBox osv = new JCheckBox(Msg.get("options.osv"));
+    private final JSpinner osvCache = spinner(1, 365);
     private final JTextField folder = new JTextField(36);
     private final Map<AlertType, JCheckBox> alerts = new EnumMap<>(AlertType.class);
     private final DefaultTableModel rules =
@@ -130,7 +132,9 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         row(panel, y++, null, new JLabel(Msg.get("options.folderNote")));
         row(panel, y++, "options.storeLimit", storeLimit);
         row(panel, y++, null, masking);
-        row(panel, y, null, dark);
+        row(panel, y++, null, dark);
+        row(panel, y++, null, osv);
+        row(panel, y, "options.osvcache", osvCache);
         return panel;
     }
 
@@ -234,6 +238,8 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         derived.setSelected(s.derivedRecords());
         masking.setSelected(s.masking());
         dark.setSelected(s.darkTheme());
+        osv.setSelected(s.osvEnabled());
+        osvCache.setValue(s.osvCacheDays());
         folder.setText(core.fileStore().folder().toString());
         Set<AlertType> on = s.enabledAlerts();
         alerts.forEach((type, box) -> box.setSelected(on.contains(type)));
@@ -288,6 +294,8 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         s.setDerivedRecords(derived.isSelected());
         s.setMasking(masking.isSelected());
         s.setDarkTheme(dark.isSelected());
+        s.setOsvEnabled(osv.isSelected());
+        s.setOsvCacheDays((Integer) osvCache.getValue());
         alerts.forEach((type, box) -> s.setAlertEnabled(type, box.isSelected()));
         s.save();
         core.fileStore().setLimit(s.storeLimitBytes());

@@ -25,5 +25,7 @@ public enum FindingCategory {
     SOURCE_MAP,
     BUILD_PATH,
     INTERNAL_HOST,
-    VERSION
+    VERSION,
+    /** A component version matches a known vulnerability. */
+    VULNERABILITY
 }

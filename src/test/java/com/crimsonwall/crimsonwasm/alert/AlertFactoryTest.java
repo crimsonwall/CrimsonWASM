@@ -58,4 +58,24 @@ class AlertFactoryTest {
         entry.setVersions(List.of(new VersionInfo("crimson-lib", "1.0.0", "p", "high", 0)));
         assertEquals(1, AlertFactory.build(entry, EnumSet.of(AlertType.VERSION)).size());
     }
+
+    @Test
+    void theVulnerabilityAlertNamesTheAdvisories() {
+        ModuleEntry entry = new ModuleEntry("d".repeat(64));
+        entry.setFindings(
+                List.of(
+                        new com.crimsonwall.crimsonwasm.model.Finding(
+                                "osv",
+                                com.crimsonwall.crimsonwasm.model.FindingCategory.VULNERABILITY,
+                                com.crimsonwall.crimsonwasm.model.Severity.HIGH,
+                                "Known vulnerable component",
+                                "crimson-lib 1.2.3 (crates.io)",
+                                1,
+                                0,
+                                "OSV ids: CW-ADVISORY-1")));
+        List<Alert> alerts = AlertFactory.build(entry, EnumSet.of(AlertType.VULNERABILITY));
+        assertEquals(1, alerts.size());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                alerts.get(0).getOtherInfo().contains("CW-ADVISORY-1"));
+    }
 }
