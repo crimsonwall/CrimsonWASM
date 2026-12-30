@@ -1,0 +1,58 @@
+# CrimsonWasm
+
+A [ZAP](https://www.zaproxy.org/) add-on that finds and analyses WebAssembly and .NET client
+binaries in proxied traffic.
+
+## Why
+
+Web applications ship more logic as WebAssembly and as Blazor WebAssembly. ZAP shows these modules
+as opaque binary bodies, and it does not store a body larger than 16 MB. A tester then cannot see
+what the module contains or where it was served.
+
+CrimsonWasm captures each module from the proxy, including modules larger than the history limit,
+and analyses it. It shows the metadata, strings, secrets, versions and debug data, decodes
+functions to WebAssembly text, reads .NET assembly metadata, and keeps an inventory of every
+module and where it was seen. The decoded content is available to other add-ons and to the ZAP API.
+
+## Features
+
+- **Detection**: identifies a module by its magic bytes, not only the content type. Reads
+  WebAssembly, Blazor Webcil `.wasm`, and older .NET `.dll` files.
+- **Capture**: records modules the ZAP history cannot store, from the proxy, the sender and a
+  history scan. Removes duplicates by SHA-256.
+- **Metadata**: size, SHA-256, sections, imports, exports, memory and table limits, custom
+  sections and the toolchain.
+- **Strings and secrets**: extracts ASCII, UTF-8 and UTF-16 strings; scans them with built-in and
+  user secret rules; masks the evidence.
+- **Versions**: reads the `producers` section, Cargo paths, Go build information and known library
+  signatures.
+- **Debug data**: reports the `name` section, DWARF sections, source map and debug-file links,
+  build paths, user names in paths and internal hosts.
+- **WAT view**: decodes one function at a time to WebAssembly text.
+- **.NET**: reads the assembly name, version, references and user strings from a Webcil or PE file.
+- **Inventory**: a work panel, a virtual hex view, alerts, history tags, an event-bus publisher,
+  a search integration and a ZAP API.
+
+## Installation
+
+Download the `.zap` file from the [releases page](https://github.com/crimsonwall/CrimsonWASM/releases)
+and load it in ZAP via **File > Load Add-on File...** (or **Tools > Manage Add-ons**, then
+**Load Add-on from File**).
+
+## Building from source
+
+Requirements: Java 17 or later, Gradle (the wrapper is included).
+
+```bash
+./gradlew build
+```
+
+The add-on is written to `build/zapAddOn/bin/`.
+
+## License
+
+Apache License 2.0. See [`LICENSE`](LICENSE).
+
+## Author
+
+Renico Koen / [Crimson Wall](https://crimsonwall.com)

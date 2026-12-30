@@ -1,0 +1,20 @@
+[
+  {"component": "OpenSSL", "pattern": "OpenSSL (\\d+\\.\\d+\\.\\d+[a-z]{0,2}+)", "keywords": ["OpenSSL "], "confidence": "high"},
+  {"component": "BoringSSL", "pattern": "BoringSSL (\\d+\\.\\d+\\.\\d+)", "keywords": ["BoringSSL "], "confidence": "high"},
+  {"component": "Mbed TLS", "pattern": "(?i)mbed ?tls (\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["mbed"], "confidence": "high"},
+  {"component": "SQLite", "pattern": "(?i)sqlite(?: version)?[ /-](3\\.\\d{1,2}\\.\\d{1,2})", "keywords": ["sqlite"], "confidence": "high"},
+  {"component": "SQLite", "pattern": "^(3\\.\\d{1,2}\\.\\d{1,2})$", "keywords": ["3."], "confidence": "medium", "marker": "sqlite3"},
+  {"component": "zlib", "pattern": "(?:deflate|inflate) (\\d+\\.\\d+(?:\\.\\d+){0,2}+) Copyright", "keywords": ["flate "], "confidence": "high"},
+  {"component": "libpng", "pattern": "libpng version (\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["libpng version"], "confidence": "high"},
+  {"component": "libjpeg-turbo", "pattern": "libjpeg-turbo version (\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["libjpeg-turbo version"], "confidence": "high"},
+  {"component": "libwebp", "pattern": "libwebp[ /-](\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["libwebp"], "confidence": "high"},
+  {"component": "FFmpeg", "pattern": "FFmpeg version n?(\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["FFmpeg version"], "confidence": "high"},
+  {"component": "libavcodec", "pattern": "Lavc(\\d+\\.\\d+\\.\\d+)", "keywords": ["Lavc"], "confidence": "high"},
+  {"component": "libavformat", "pattern": "Lavf(\\d+\\.\\d+\\.\\d+)", "keywords": ["Lavf"], "confidence": "high"},
+  {"component": "FreeType", "pattern": "FreeType (\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["FreeType "], "confidence": "high"},
+  {"component": "curl", "pattern": "libcurl/(\\d+\\.\\d+(?:\\.\\d+)?)", "keywords": ["libcurl/"], "confidence": "high"},
+  {"component": "Expat", "pattern": "expat_(\\d+\\.\\d+\\.\\d+)", "keywords": ["expat_"], "confidence": "high"},
+  {"component": "Lua", "pattern": "Lua (\\d\\.\\d(?:\\.\\d)?)", "keywords": ["Lua "], "confidence": "high"},
+  {"component": "zstd", "pattern": "(?i)zstd[ /-]v?(\\d+\\.\\d+\\.\\d+)", "keywords": ["zstd"], "confidence": "high"},
+  {"component": "Emscripten", "pattern": "(?i)emscripten[ /-](\\d+\\.\\d+\\.\\d+)", "keywords": ["emscripten"], "confidence": "high"}
+]
