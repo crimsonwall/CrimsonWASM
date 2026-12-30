@@ -2,6 +2,12 @@
 
 All notable changes to CrimsonWasm are documented in this file.
 
+## [0.1.2] - 2026-12-30
+
+### Changed
+- The known-vulnerability lookup is now off by default. Turn it on in the options. A choice that
+  you saved earlier stays.
+
 ## [0.1.1] - 2026-12-30
 
 ### Added

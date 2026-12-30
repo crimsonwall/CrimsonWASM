@@ -190,7 +190,7 @@ public final class WasmSettings {
     }
 
     public boolean osvEnabled() {
-        return flag("osv.enabled", true);
+        return flag("osv.enabled", false);
     }
 
     public void setOsvEnabled(boolean value) {

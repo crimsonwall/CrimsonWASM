@@ -27,8 +27,8 @@ module and where it was seen. The decoded content is available to other add-ons 
 - **Versions**: reads the `producers` section, Cargo paths, Go build information and known library
   signatures.
 - **Known vulnerabilities**: checks Rust, Go, npm and NuGet component versions against
-  [OSV](https://osv.dev). This sends component names and versions to `api.osv.dev`. It is on by
-  default. Turn it off in **Tools > Options > CrimsonWasm**. Answers are cached.
+  [OSV](https://osv.dev). This sends component names and versions to `api.osv.dev`. It is off by
+  default. Turn it on in **Tools > Options > CrimsonWasm**. Answers are cached.
 - **Debug data**: reports the `name` section, DWARF sections, source map and debug-file links,
   build paths, user names in paths and internal hosts.
 - **WAT view**: decodes one function at a time to WebAssembly text.

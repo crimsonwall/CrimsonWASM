@@ -147,4 +147,12 @@ class WasmCoreTest {
         core.sessionClosing();
         assertEquals(0, core.inventory().size());
     }
+
+    @Test
+    void theVulnerabilityLookupIsOffByDefault(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        WasmSettings settings = new WasmSettings(dir);
+        org.junit.jupiter.api.Assertions.assertFalse(settings.osvEnabled());
+        settings.setOsvEnabled(true);
+        org.junit.jupiter.api.Assertions.assertTrue(settings.osvEnabled());
+    }
 }
