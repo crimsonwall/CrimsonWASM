@@ -43,7 +43,7 @@ final class OverviewTab extends DetailTab {
     private final JTextArea text = new JTextArea();
     private final JTextField notes = new JTextField();
     private String id;
-    private int version;
+    private volatile int version;
 
     OverviewTab(WasmPanel owner) {
         super(owner);
@@ -78,6 +78,10 @@ final class OverviewTab extends DetailTab {
         text.setText(Msg.get("loading"));
         owner.background(
                 () -> {
+                    // A newer selection makes this job useless.
+                    if (job != version) {
+                        return;
+                    }
                     String description = describe(view);
                     SwingUtilities.invokeLater(
                             () -> {
@@ -103,7 +107,7 @@ final class OverviewTab extends DetailTab {
         line(sb, "toolchain", view.shown(e.toolchain()));
         line(sb, "reason", view.shown(e.toolchainReason()));
         if (!e.assemblyName().isEmpty()) {
-            line(sb, "assembly", e.assemblyName() + " " + e.assemblyVersion());
+            line(sb, "assembly", view.shown(e.assemblyName() + " " + e.assemblyVersion()));
         }
         AnalysisResult r = view.result();
         if (r != null) {
@@ -117,12 +121,12 @@ final class OverviewTab extends DetailTab {
             }
             line(sb, "start", r.startFunction() < 0 ? "-" : r.startFunction());
             for (CustomSection c : r.customSections()) {
-                sb.append('\n').append(c.name()).append('\n');
+                sb.append('\n').append(view.shown(c.name())).append('\n');
                 c.fields()
                         .forEach(
                                 (k, v) ->
                                         sb.append("  ")
-                                                .append(k)
+                                                .append(view.shown(k))
                                                 .append(": ")
                                                 .append(view.shown(v))
                                                 .append('\n'));
@@ -162,10 +166,10 @@ final class OverviewTab extends DetailTab {
         if (r != null && view.previous() != null) {
             AnalysisResult p = view.previous();
             sb.append('\n').append(Msg.get("overview.compare")).append('\n');
-            difference(sb, "sections", p.sections(), r.sections(), s -> s.name() + " " + s.size());
-            difference(sb, "imports", p.imports(), r.imports(), i -> i.module() + "." + i.name());
-            difference(sb, "exports", p.exports(), r.exports(), x -> x.name());
             // Each module has its own findings, so each has its own masker.
+            names(sb, "sections", view, p.sections(), r.sections(), x -> x.name() + " " + x.size());
+            names(sb, "imports", view, p.imports(), r.imports(), x -> x.module() + "." + x.name());
+            names(sb, "exports", view, p.exports(), r.exports(), x -> x.name());
             difference(
                     sb,
                     "strings",
@@ -179,6 +183,29 @@ final class OverviewTab extends DetailTab {
     /** Returns the text of one string, masked unless the user asked to see secrets. */
     private static String shown(ModuleView view, Masker masker, WasmString string) {
         return view.reveal() ? string.value() : masker.mask(string);
+    }
+
+    /** Returns the module text, masked unless the user asked to see secrets. */
+    private static String shown(ModuleView view, Masker masker, String text) {
+        return view.reveal() ? text : masker.mask(text);
+    }
+
+    /** Compares the names of two modules. Each module hides its own secrets. */
+    private static <T> void names(
+            StringBuilder sb,
+            String key,
+            ModuleView view,
+            List<T> before,
+            List<T> after,
+            Function<T, String> name) {
+        difference(
+                sb,
+                key,
+                before.stream()
+                        .map(x -> shown(view, view.previousMasker(), name.apply(x)))
+                        .toList(),
+                after.stream().map(x -> shown(view, view.masker(), name.apply(x))).toList(),
+                value -> value);
     }
 
     private static <T> void difference(

@@ -44,4 +44,15 @@ public interface InventoryStore {
     default void saveSighting(ModuleEntry entry, Location location, boolean added) {
         save(entry);
     }
+
+    /**
+     * Saves a new location that takes the place of an old one. The default saves the full entry.
+     *
+     * @param entry the module
+     * @param removed the location to delete
+     * @param added the new location
+     */
+    default void replaceLocation(ModuleEntry entry, Location removed, Location added) {
+        save(entry);
+    }
 }

@@ -108,6 +108,9 @@ class UiSmokeTest {
                             tab.show(null);
                         }
                         panel.open(sha, "");
+                        // Build the menus too. They open no window here.
+                        assertTrue(panel.exportMenu().getComponentCount() > 0);
+                        new PopupMenuOpenInWasm(extension);
                         new OptionsWasmPanel(extension).initParam(null);
                         panel.cleanup();
                     });

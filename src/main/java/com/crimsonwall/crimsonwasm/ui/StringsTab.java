@@ -25,7 +25,10 @@ import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import javax.swing.DefaultListCellRenderer;
@@ -51,7 +54,7 @@ final class StringsTab extends DetailTab {
     private final JLabel count = new JLabel();
     private ModuleView current;
     private List<Shown> shown = List.of();
-    private int version;
+    private volatile int version;
     private boolean updating;
 
     /** One row: the string and the text to show. The background thread makes the text. */
@@ -109,6 +112,8 @@ final class StringsTab extends DetailTab {
             view.result().strings().stream()
                     .map(WasmString::section)
                     .distinct()
+                    .map(view::shown)
+                    .distinct()
                     .forEach(section::addItem);
         }
         updating = false;
@@ -146,7 +151,14 @@ final class StringsTab extends DetailTab {
         count.setText(Msg.get("loading"));
         owner.background(
                 () -> {
-                    List<Shown> result = filter(view, text, pattern, sectionName, categoryName);
+                    List<Shown> result =
+                            filter(
+                                    view,
+                                    text,
+                                    pattern,
+                                    sectionName,
+                                    categoryName,
+                                    () -> job != version);
                     SwingUtilities.invokeLater(
                             () -> {
                                 if (job == version) {
@@ -158,15 +170,29 @@ final class StringsTab extends DetailTab {
 
     static List<Shown> filter(
             ModuleView view, String text, Pattern pattern, String section, String category) {
+        return filter(view, text, pattern, section, category, () -> false);
+    }
+
+    /** Filters the strings. Stops when stale is true, because a newer job replaces this one. */
+    static List<Shown> filter(
+            ModuleView view,
+            String text,
+            Pattern pattern,
+            String section,
+            String category,
+            BooleanSupplier stale) {
+        // The list shows masked section names. Mask each name one time.
+        Map<String, String> sections = new HashMap<>();
         String lower = text.toLowerCase(java.util.Locale.ROOT);
         List<Shown> result = new ArrayList<>();
         long end = System.currentTimeMillis() + 20_000;
         for (WasmString s : view.result().strings()) {
             // Check here, because a string with no match skips the rest of the loop.
-            if (System.currentTimeMillis() > end) {
+            if (System.currentTimeMillis() > end || stale.getAsBoolean()) {
                 break;
             }
-            if (section != null && !section.equals(s.section())) {
+            if (section != null
+                    && !section.equals(sections.computeIfAbsent(s.section(), view::shown))) {
                 continue;
             }
             // Filter on the shown value, so the filter does not leak a masked secret.
@@ -207,7 +233,7 @@ final class StringsTab extends DetailTab {
                     WasmString s = result.get(r).string();
                     return switch (c) {
                         case 0 -> String.format("0x%08x", s.offset());
-                        case 1 -> s.section();
+                        case 1 -> view.shown(s.section());
                         case 2 -> s.encoding();
                         default -> result.get(r).value();
                     };

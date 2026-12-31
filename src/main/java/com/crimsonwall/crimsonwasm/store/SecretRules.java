@@ -59,9 +59,17 @@ public final class SecretRules {
     /** The ids of built-in rules that are off by default and that the user turned on. */
     private final Set<String> enabled = new LinkedHashSet<>();
 
+    /** Goes up on each change, so a cached masker can see that it is old. */
+    private int revision;
+
     public SecretRules(Path home) {
         this.file = home.resolve("rules.xml");
         load();
+    }
+
+    /** Returns a number that changes when the rules change. */
+    public synchronized int revision() {
+        return revision;
     }
 
     public synchronized List<Rule> rules() {
@@ -135,6 +143,7 @@ public final class SecretRules {
         rules.addAll(newRules);
         disabled.clear();
         disabled.addAll(newDisabled);
+        revision++;
         save();
     }
 

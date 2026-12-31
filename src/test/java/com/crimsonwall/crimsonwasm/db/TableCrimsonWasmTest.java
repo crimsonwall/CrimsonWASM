@@ -120,4 +120,28 @@ class TableCrimsonWasmTest {
             assertTrue(conn.getAutoCommit());
         }
     }
+
+    @Test
+    void replacesTheStoredRowAtTheModuleLimit() throws Exception {
+        Class.forName("org.hsqldb.jdbc.JDBCDriver");
+        try (Connection conn =
+                DriverManager.getConnection("jdbc:hsqldb:mem:crimson-replace", "sa", "")) {
+            TableCrimsonWasm table = new TableCrimsonWasm();
+            table.reconnect(conn);
+            Inventory inventory = new Inventory();
+            inventory.setStore(table);
+            ModuleEntry entry = new ModuleEntry("b".repeat(64));
+            for (int i = 1; i <= 2_001; i++) {
+                inventory.addLocation(
+                        entry,
+                        new Location(
+                                "https://crimsonwall.com/a.wasm?v=" + i, "GET", 200, "", "", i,
+                                "proxy", i, i, 1));
+            }
+            List<Location> read = table.load().get(0).locations();
+            assertEquals(2_000, read.size());
+            assertTrue(read.stream().anyMatch(l -> l.url().endsWith("v=2001")));
+            assertTrue(read.stream().noneMatch(l -> l.url().endsWith("v=1")));
+        }
+    }
 }

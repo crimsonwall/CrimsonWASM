@@ -80,17 +80,17 @@ public final class Exporter {
         root.put("size", entry.size());
         root.put("kind", entry.kind().name());
         root.put("state", entry.state().name());
-        root.put("toolchain", entry.toolchain());
-        root.put("toolchainReason", entry.toolchainReason());
+        root.put("toolchain", text(entry.toolchain(), masker, reveal));
+        root.put("toolchainReason", text(entry.toolchainReason(), masker, reveal));
         root.put("partial", entry.partial());
-        root.put("assembly", entry.assemblyName());
-        root.put("assemblyVersion", entry.assemblyVersion());
+        root.put("assembly", text(entry.assemblyName(), masker, reveal));
+        root.put("assemblyVersion", text(entry.assemblyVersion(), masker, reveal));
         JSONArray versions = new JSONArray();
         for (VersionInfo v : entry.versions()) {
             JSONObject o = new JSONObject();
-            o.put("component", v.component());
-            o.put("version", v.version());
-            o.put("source", v.source());
+            o.put("component", text(v.component(), masker, reveal));
+            o.put("version", text(v.version(), masker, reveal));
+            o.put("source", text(v.source(), masker, reveal));
             o.put("confidence", v.confidence());
             o.put("offset", v.offset());
             versions.add(o);
@@ -102,7 +102,7 @@ public final class Exporter {
             o.put("ruleId", f.ruleId());
             o.put("category", f.category().name());
             o.put("severity", f.severity().name());
-            o.put("title", f.title());
+            o.put("title", text(f.title(), masker, reveal));
             o.put("evidence", evidence(f, masker, data, reveal));
             o.put("offset", f.offset());
             o.put("length", f.length());
@@ -124,6 +124,11 @@ public final class Exporter {
         return root.toString(2);
     }
 
+    /** Returns module text, masked unless reveal is true. */
+    private static String text(String value, Masker masker, boolean reveal) {
+        return reveal ? value : masker.mask(value);
+    }
+
     /** Returns the evidence text of a finding, masked unless reveal is true. */
     public static String evidence(Finding finding, Masker masker, byte[] data, boolean reveal) {
         if (reveal) {
@@ -141,7 +146,7 @@ public final class Exporter {
             out.write(
                     s.offset()
                             + ","
-                            + cell(s.section())
+                            + cell(text(s.section(), masker, reveal))
                             + ","
                             + cell(s.encoding())
                             + ","

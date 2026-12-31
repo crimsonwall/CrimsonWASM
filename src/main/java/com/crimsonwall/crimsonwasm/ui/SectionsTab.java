@@ -73,7 +73,7 @@ final class SectionsTab extends DetailTab {
                     WasmSection s = list.get(r);
                     return switch (c) {
                         case 0 -> s.id();
-                        case 1 -> s.name();
+                        case 1 -> view.shown(s.name());
                         case 2 -> String.format("0x%08x", s.offset());
                         default -> s.size();
                     };

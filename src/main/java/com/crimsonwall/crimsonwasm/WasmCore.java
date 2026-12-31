@@ -29,6 +29,7 @@ import com.crimsonwall.crimsonwasm.osv.OsvTransport;
 import com.crimsonwall.crimsonwasm.model.AnalysisResult;
 import com.crimsonwall.crimsonwasm.model.Finding;
 import com.crimsonwall.crimsonwasm.model.ModuleKind;
+import com.crimsonwall.crimsonwasm.model.VersionInfo;
 import com.crimsonwall.crimsonwasm.model.WasmString;
 import com.crimsonwall.crimsonwasm.store.Exporter;
 import com.crimsonwall.crimsonwasm.store.FileStore;
@@ -194,6 +195,27 @@ public final class WasmCore {
         return WasmEngine.sha256(copy);
     }
 
+    /** The inputs of one masker. */
+    private record MaskerKey(String id, int rules, int findings, boolean bytes) {}
+
+    /** The largest number of maskers in memory. */
+    private static final int MAX_MASKERS = 32;
+
+    private final Map<MaskerKey, Masker> maskers =
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<MaskerKey, Masker> eldest) {
+                    return size() > MAX_MASKERS;
+                }
+            };
+
+    /** Removes the maskers, because they hold secret values of the old session. */
+    private void clearMaskers() {
+        synchronized (maskers) {
+            maskers.clear();
+        }
+    }
+
     private static String nameOf(String url) {
         return Exporter.baseName(url);
     }
@@ -325,6 +347,8 @@ public final class WasmCore {
             if (settings.osvEnabled() && job.generation() == generation.get()) {
                 lookUp(entry, result);
             }
+            // The lookup needs the real names, so mask after it.
+            hideSecrets(entry, result, data);
         }
         addCaptureWarnings(entry, job);
         Location location = location(job);
@@ -488,7 +512,71 @@ public final class WasmCore {
     /** Returns the masker of a module. */
     public Masker masker(String id, byte[] data) {
         ModuleEntry entry = inventory.get(id);
-        return new Masker(entry == null ? List.of() : entry.findings(), data, rules.maskRules());
+        List<Finding> findings = entry == null ? List.of() : entry.findings();
+        // A new masker reads all module text, so keep the last few maskers.
+        MaskerKey key = new MaskerKey(id, rules.revision(), findings.hashCode(), data != null);
+        synchronized (maskers) {
+            Masker cached = maskers.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        AnalysisResult result = cache.get(id);
+        Masker masker =
+                new Masker(
+                        findings,
+                        data,
+                        rules.maskRules(),
+                        result == null ? List.of() : result.strings());
+        synchronized (maskers) {
+            maskers.put(key, masker);
+        }
+        return masker;
+    }
+
+    /**
+     * Masks the secrets in the module text that an entry stores. The alerts, the events, the API
+     * and the database read this text without the module bytes.
+     */
+    private void hideSecrets(ModuleEntry entry, AnalysisResult result, byte[] data) {
+        Masker masker =
+                new Masker(entry.findings(), data, rules.maskRules(), result.strings());
+        entry.setFindings(
+                entry.findings().stream()
+                        .map(
+                                f ->
+                                        new Finding(
+                                                f.ruleId(),
+                                                f.category(),
+                                                f.severity(),
+                                                masker.mask(f.title()),
+                                                masker.mask(f.maskedEvidence()),
+                                                f.offset(),
+                                                f.length(),
+                                                masker.mask(f.detail())))
+                        .toList());
+        entry.setVersions(
+                entry.versions().stream()
+                        .map(
+                                v ->
+                                        new VersionInfo(
+                                                masker.mask(v.component()),
+                                                masker.mask(v.version()),
+                                                masker.mask(v.source()),
+                                                v.confidence(),
+                                                v.offset()))
+                        .toList());
+        entry.setWarnings(entry.warnings().stream().map(masker::mask).toList());
+        entry.setToolchain(masker.mask(entry.toolchain()));
+        entry.setToolchainReason(masker.mask(entry.toolchainReason()));
+        entry.setAssemblyName(masker.mask(entry.assemblyName()));
+        entry.setAssemblyVersion(masker.mask(entry.assemblyVersion()));
+        // The first view of the module can then use this masker.
+        synchronized (maskers) {
+            maskers.put(
+                    new MaskerKey(entry.id(), rules.revision(), entry.findings().hashCode(), true),
+                    masker);
+        }
     }
 
     /** Loads the saved inventory of the current session. */
@@ -504,6 +592,7 @@ public final class WasmCore {
                 () -> {
                     worker.clear();
                     cache.clear();
+                    clearMaskers();
                     knownUrls.clear();
                     inventory.unload();
                 });
@@ -536,6 +625,7 @@ public final class WasmCore {
                 () -> {
                     worker.clear();
                     cache.clear();
+                    clearMaskers();
                     knownUrls.clear();
                     inventory.clear();
                 });
@@ -616,7 +706,7 @@ public final class WasmCore {
                                         new WasmString(
                                                 masker.mask(s),
                                                 s.offset(),
-                                                s.section(),
+                                                masker.mask(s.section()),
                                                 s.encoding()))
                         .toList();
         return masker.mask(engine.buildDerivedText(withStrings(result, safe), max));
@@ -646,7 +736,7 @@ public final class WasmCore {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("apiVersion", API_VERSION);
             m.put("offset", s.offset());
-            m.put("section", s.section());
+            m.put("section", reveal ? s.section() : masker.mask(s.section()));
             m.put("encoding", s.encoding());
             m.put("value", reveal ? s.value() : masker.mask(s));
             list.add(m);

@@ -168,6 +168,36 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
         }
     }
 
+    @Override
+    public synchronized void replaceLocation(ModuleEntry e, Location removed, Location added) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            transaction(
+                    () -> {
+                        // Delete one row. The columns are the same ones that identify a sighting.
+                        try (PreparedStatement ps =
+                                conn.prepareStatement(
+                                        "DELETE FROM "
+                                                + LOCATION
+                                                + " WHERE MODULEID = ? AND URL = ?"
+                                                + " AND HISTORYID = ? AND SOURCE = ?"
+                                                + " AND STATUS = ?")) {
+                            ps.setString(1, e.id());
+                            ps.setString(2, cut(removed.url(), 8192));
+                            ps.setInt(3, removed.historyId());
+                            ps.setString(4, cut(removed.source(), 64));
+                            ps.setInt(5, removed.status());
+                            ps.executeUpdate();
+                        }
+                        writeSighting(e, added, true);
+                    });
+        } catch (SQLException | RuntimeException ex) {
+            LOGGER.warn("Cannot save a location of module {}", e.id(), ex);
+        }
+    }
+
     /** Changes the last seen time and one location row. */
     private void writeSighting(ModuleEntry e, Location l, boolean added) throws SQLException {
         try (PreparedStatement ps =

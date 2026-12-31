@@ -25,6 +25,9 @@ module and where it was seen. The decoded content is available to other add-ons 
 - **Strings and secrets**: extracts ASCII, UTF-8 and UTF-16 strings; scans them with built-in and
   user secret rules; masks the evidence. Some built-in rules are off by default. Turn them on in
   the options. A built-in rule that you turn off gives no finding, but it still masks text.
+  Each secret value that the add-on finds in a module is hidden at every place where it shows.
+  The hex view, the module download and export, and the **reveal** options show the raw bytes or
+  values. The derived history record for the ZAP passive scan rules also holds the full values.
 - **Versions**: reads the `producers` section, Cargo paths, Go build information and known library
   signatures.
 - **Known vulnerabilities**: checks Rust, Go and npm component versions against

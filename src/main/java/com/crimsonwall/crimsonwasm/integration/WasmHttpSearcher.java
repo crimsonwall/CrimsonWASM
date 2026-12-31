@@ -84,6 +84,10 @@ public class WasmHttpSearcher implements HttpSearcher {
             AnalysisResult analysis = core.analysis(entry.id());
             Masker masker = core.masker(entry.id(), core.bytes(entry.id()));
             List<String> found = matches(pattern, analysis, masker, end);
+            // Null means that the time ended before the module was fully searched.
+            if (found == null) {
+                continue;
+            }
             if (inverse) {
                 if (found.isEmpty()) {
                     results.add(result(msg, pattern, ""));
@@ -100,7 +104,10 @@ public class WasmHttpSearcher implements HttpSearcher {
         return results;
     }
 
-    /** Returns the matches in the strings of one module, masked. */
+    /**
+     * Returns the matches in the strings of one module, masked. Returns null when a time limit
+     * ended the search before the first match, because "no match" is then not known.
+     */
     static List<String> matches(
             Pattern pattern, AnalysisResult result, Masker masker, long end) {
         List<String> found = new ArrayList<>();
@@ -108,8 +115,11 @@ public class WasmHttpSearcher implements HttpSearcher {
             return found;
         }
         for (WasmString string : result.strings()) {
-            if (found.size() >= MAX_PER_MODULE || System.currentTimeMillis() > end) {
+            if (found.size() >= MAX_PER_MODULE) {
                 break;
+            }
+            if (System.currentTimeMillis() > end) {
+                return found.isEmpty() ? null : found;
             }
             try {
                 Matcher matcher = pattern.matcher(RegexDeadline.wrap(string.value(), 200));
@@ -119,7 +129,7 @@ public class WasmHttpSearcher implements HttpSearcher {
                     found.add(masked.equals(string.value()) ? matcher.group() : masked);
                 }
             } catch (RegexDeadline.TimeoutException | StackOverflowError e) {
-                break;
+                return found.isEmpty() ? null : found;
             }
         }
         return found;

@@ -24,6 +24,7 @@ import java.awt.FlowLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.JLabel;
@@ -74,7 +75,7 @@ final class FunctionsTab extends DetailTab {
     private List<FunctionIndex.Row> all = List.of();
     private List<FunctionIndex.Row> rows = List.of();
     private String text = "";
-    private int version;
+    private volatile int version;
 
     FunctionsTab(WasmPanel owner) {
         super(owner);
@@ -144,7 +145,13 @@ final class FunctionsTab extends DetailTab {
         String needle = filter.getText().toLowerCase(java.util.Locale.ROOT);
         rows =
                 all.stream()
-                        .filter(r -> r.name().toLowerCase(java.util.Locale.ROOT).contains(needle))
+                        // Filter on the shown name, so the filter does not leak a masked secret.
+                        .filter(
+                                r ->
+                                        needle.isEmpty()
+                                                || current.shown(r.name())
+                                                        .toLowerCase(java.util.Locale.ROOT)
+                                                        .contains(needle))
                         .toList();
         List<FunctionIndex.Row> list = rows;
         ModuleView view = current;
@@ -170,12 +177,14 @@ final class FunctionsTab extends DetailTab {
         setText(Msg.get("loading"));
         owner.background(
                 () -> {
+                    // A newer selection makes this job useless.
+                    if (job != version) {
+                        return;
+                    }
                     String result =
                             forDisplay(
-                                    view.shown(
-                                            owner.core()
-                                                    .engine()
-                                                    .functionWat(view.data(), index)));
+                                    owner.core().engine().functionWat(view.data(), index),
+                                    view::shown);
                     SwingUtilities.invokeLater(
                             () -> {
                                 if (job == version) {
@@ -183,6 +192,20 @@ final class FunctionsTab extends DetailTab {
                                 }
                             });
                 });
+    }
+
+    private static final String NOT_COMPLETE =
+            ";; The view is not complete. Use Export WAT for the full text.\n";
+
+    /**
+     * Masks and cuts the text for the view. It cuts at a line end before the mask step, so a long
+     * function masks fast and no secret is cut into parts.
+     */
+    static String forDisplay(String wat, UnaryOperator<String> shown) {
+        int newline = wat.indexOf('\n', Math.min(wat.length(), MAX_SHOWN));
+        boolean cut = newline >= 0 && newline + 1 < wat.length();
+        String result = forDisplay(shown.apply(cut ? wat.substring(0, newline + 1) : wat));
+        return cut && !result.endsWith(NOT_COMPLETE) ? result + NOT_COMPLETE : result;
     }
 
     /** Cuts long lines and a long text. The export holds the full text. */
@@ -201,7 +224,7 @@ final class FunctionsTab extends DetailTab {
             start = end + 1;
         }
         if (start < wat.length()) {
-            sb.append(";; The view is not complete. Use Export WAT for the full text.\n");
+            sb.append(NOT_COMPLETE);
         }
         return sb.toString();
     }

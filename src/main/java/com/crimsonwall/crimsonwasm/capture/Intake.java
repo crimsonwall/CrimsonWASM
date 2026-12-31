@@ -217,7 +217,21 @@ public final class Intake {
     static boolean likelyModule(CaptureJob job) {
         return hasModuleName(job.url())
                 || job.contentType().toLowerCase(Locale.ROOT).startsWith("application/wasm")
-                || job.body() != null && isWasmOrMz(job.body());
+                || job.body() != null && isWasmOrMz(firstBytes(job));
+    }
+
+    /** Returns the first bytes of the body, after the first gzip or deflate layer. */
+    private static byte[] firstBytes(CaptureJob job) {
+        if (job.encodings().isEmpty()) {
+            return job.body();
+        }
+        HttpEncoding first = job.encodings().get(0);
+        boolean gzip = first instanceof HttpEncodingGzip;
+        if (!gzip && !(first instanceof HttpEncodingDeflate)) {
+            return job.body();
+        }
+        byte[] head = peek(job.body(), gzip);
+        return head == null ? job.body() : head;
     }
 
     private static CaptureJob job(

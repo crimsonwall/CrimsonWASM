@@ -18,11 +18,14 @@
 package com.crimsonwall.crimsonwasm.store;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -44,7 +47,10 @@ public final class Inventory {
         NEW_LOCATION,
         /** The location is known and the hit count went up. */
         SEEN_AGAIN,
-        /** The location limit is full. The new sighting adds a hit to a stored location. */
+        /**
+         * The location limit is full. The new sighting adds a hit to a stored location of the same
+         * URL, or it takes the place of an older URL with the same host and path.
+         */
         CAPPED
     }
 
@@ -216,14 +222,30 @@ public final class Inventory {
                     result = index < 0 ? Added.NEW_LOCATION : Added.CAPPED;
                 }
                 Location changedLocation = location;
-                if (index < 0) {
-                    entry.locations().add(location);
-                } else {
+                Location removed = null;
+                if (index >= 0) {
                     changedLocation = entry.locations().get(index).hit(location.lastTime());
                     entry.locations().set(index, changedLocation);
+                } else {
+                    // The module limit is full and this URL is new. Never drop the new URL.
+                    if (entry.locations().size() >= MAX_LOCATIONS) {
+                        int victim = victim(entry, location);
+                        removed = entry.locations().remove(victim);
+                        // A known host and path already has its alerts.
+                        result =
+                                entry.locations().stream().anyMatch(l -> samePath(l, location))
+                                                || samePath(removed, location)
+                                        ? Added.CAPPED
+                                        : Added.NEW_LOCATION;
+                    }
+                    entry.locations().add(location);
                 }
                 entry.setLastSeen(Math.max(entry.lastSeen(), location.lastTime()));
-                persistSighting(entry, changedLocation, result == Added.NEW_LOCATION);
+                if (removed != null) {
+                    persistReplacement(entry, removed, location);
+                } else {
+                    persistSighting(entry, changedLocation, result == Added.NEW_LOCATION);
+                }
             }
             if (result == Added.NEW_MODULE) {
                 persist(entry);
@@ -234,7 +256,8 @@ public final class Inventory {
     }
 
     /**
-     * Returns the stored location that takes the hit when a limit is full, or -1 when there is room.
+     * Returns the stored location of the same URL that takes the hit when a limit is full, or -1. A
+     * hit never goes to a different URL.
      */
     private static int fullIndex(ModuleEntry entry, Location location) {
         int count = 0;
@@ -245,10 +268,63 @@ public final class Inventory {
                 last = i;
             }
         }
-        if (count >= MAX_LOCATIONS_PER_URL) {
-            return last;
+        boolean full =
+                count >= MAX_LOCATIONS_PER_URL || entry.locations().size() >= MAX_LOCATIONS;
+        return full ? last : -1;
+    }
+
+    /** Returns the URL without the query and fragment, so it holds the host and path. */
+    private static String pathOf(String url) {
+        return url.split("[?#]", 2)[0];
+    }
+
+    /** Tells if two locations have the same scheme, host and path. */
+    private static boolean samePath(Location a, Location b) {
+        return pathOf(a.url()).equals(pathOf(b.url()));
+    }
+
+    /** Returns the scheme and host part of a URL. */
+    private static String hostOf(String url) {
+        int start = url.indexOf("://");
+        int end = start < 0 ? -1 : url.indexOf('/', start + 3);
+        return end < 0 ? pathOf(url) : url.substring(0, end);
+    }
+
+    /**
+     * Returns the location to remove when the module limit is full. It takes the oldest location of
+     * the host and path with the most entries. So the only entry of a host or path stays. When all
+     * paths differ, it uses the host with the most entries.
+     */
+    private static int victim(ModuleEntry entry, Location location) {
+        List<Location> list = entry.locations();
+        for (Function<String, String> group :
+                List.<Function<String, String>>of(Inventory::pathOf, Inventory::hostOf)) {
+            Map<String, Integer> counts = new HashMap<>();
+            list.forEach(l -> counts.merge(group.apply(l.url()), 1, Integer::sum));
+            String largest =
+                    Collections.max(counts.entrySet(), Map.Entry.comparingByValue()).getKey();
+            if (counts.get(largest) > 1) {
+                for (int i = 0; i < list.size(); i++) {
+                    if (group.apply(list.get(i).url()).equals(largest)) {
+                        return i;
+                    }
+                }
+            }
         }
-        return entry.locations().size() >= MAX_LOCATIONS ? entry.locations().size() - 1 : -1;
+        return 0;
+    }
+
+    /** Saves a location that replaces an old one. A store error must not stop the capture. */
+    private void persistReplacement(ModuleEntry entry, Location removed, Location added) {
+        InventoryStore s = store;
+        if (s == null) {
+            return;
+        }
+        try {
+            s.replaceLocation(entry, removed, added);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Cannot save a location of module {}", entry.id(), e);
+        }
     }
 
     /** Saves one sighting. A store error must not stop the capture. */

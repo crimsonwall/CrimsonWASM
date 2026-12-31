@@ -112,15 +112,62 @@ public final class RuleScanner {
     public record Range(int start, int end, int keep) {}
 
     /**
-     * Finds the secret parts of a text. The maskers use this for each text that they show.
+     * Finds the matches of one rule in one line. The maskers use this for each text that they show.
+     * A private key range covers the key body only.
      *
-     * @param text the text
-     * @param rules the secret rules
+     * @param rule the rule
+     * @param line the text
      * @param deadline the time budget
-     * @return the ranges, or null when a rule reached its limit
+     * @return the ranges, or null when the rule reached its limit
      */
-    public static List<Range> secretRanges(String text, List<Rule> rules, Deadline deadline) {
-        return new RuleScanner(rules, deadline).ranges(text, text.toLowerCase(Locale.ROOT));
+    public static List<Range> ruleRanges(Rule rule, String line, Deadline deadline) {
+        List<Range> list = new ArrayList<>();
+        try {
+            Matcher m = matcher(rule.pattern(), line, deadline);
+            while (m.find()) {
+                if (rule.entropy() > 0 && entropy(m.group()) < rule.entropy()) {
+                    continue;
+                }
+                if (PrivateKeyBlock.RULE_ID.equals(rule.id())) {
+                    list.add(new Range(m.end(), PrivateKeyBlock.bodyEnd(line, m.end()), 0));
+                } else if (!rule.mask()) {
+                    // The rule shows its match. Text after the match can be secret.
+                    list.add(new Range(m.end(), line.length(), 0));
+                    break;
+                } else {
+                    int from = m.start(rule.group());
+                    int to = m.end(rule.group());
+                    // A password in a group shows no characters.
+                    int keep = rule.group() == 0 ? Math.min(4, (to - from) / 4) : 0;
+                    list.add(new Range(from, to, keep));
+                }
+            }
+        } catch (BoundedCharSequence.LimitException | StackOverflowError e) {
+            return null;
+        }
+        return list;
+    }
+
+    /**
+     * Decodes one Base64 run. Returns null when the run does not hold readable text.
+     *
+     * @param run the Base64 characters
+     * @return the text, or null
+     */
+    public static String decodeBase64(String run) {
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(run.substring(0, run.length() & ~3));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        long printable = 0;
+        for (byte b : bytes) {
+            printable += b >= 0x20 && b < 0x7F || b == '\n' || b == '\r' ? 1 : 0;
+        }
+        return printable * 10 < bytes.length * 9L
+                ? null
+                : new String(bytes, StandardCharsets.US_ASCII);
     }
 
     /** Finds the secret parts of a text. Returns null when a pattern reached its limit. */
@@ -132,27 +179,12 @@ public final class RuleScanner {
             if (!wanted(rule, lower)) {
                 continue;
             }
-            try {
-                Matcher m = matcher(rule.pattern(), text);
-                while (m.find()) {
-                    if (rule.entropy() > 0 && entropy(m.group()) < rule.entropy()) {
-                        continue;
-                    }
-                    if (!rule.mask()) {
-                        // The key body can follow the header, so hide the rest of the text.
-                        list.add(new Range(m.end(), text.length(), 0));
-                        break;
-                    }
-                    int from = m.start(rule.group());
-                    int to = m.end(rule.group());
-                    // A password in a group shows no characters.
-                    int keep = rule.group() == 0 ? Math.min(4, (to - from) / 4) : 0;
-                    list.add(new Range(from, to, keep));
-                }
-            } catch (BoundedCharSequence.LimitException | StackOverflowError e) {
+            List<Range> found = ruleRanges(rule, text, deadline);
+            if (found == null) {
                 limited = true;
                 return null;
             }
+            list.addAll(found);
         }
         list.sort(java.util.Comparator.comparingInt(Range::start));
         List<Range> merged = new ArrayList<>();
@@ -250,7 +282,7 @@ public final class RuleScanner {
     }
 
     /** Makes a matcher with a read limit. */
-    private Matcher matcher(Pattern pattern, String value) {
+    private static Matcher matcher(Pattern pattern, String value, Deadline deadline) {
         long reads = 200_000L + 200L * value.length();
         return pattern.matcher(new BoundedCharSequence(value, reads, deadline));
     }
@@ -295,7 +327,7 @@ public final class RuleScanner {
             return;
         }
         try {
-            Matcher m = matcher(rule.pattern(), value);
+            Matcher m = matcher(rule.pattern(), value, deadline);
             List<Range> hidden = null;
             boolean computed = false;
             for (int hits = 0; hits < PER_STRING && m.find(); hits++) {
@@ -318,7 +350,8 @@ public final class RuleScanner {
                 }
                 add(
                         rule.id(),
-                        match,
+                        // All private keys have the same header, so the offset tells them apart.
+                        PrivateKeyBlock.RULE_ID.equals(rule.id()) ? match + at : match,
                         new Finding(
                                 rule.id(),
                                 rule.category(),
@@ -338,31 +371,21 @@ public final class RuleScanner {
     /** Decodes Base64 text one time and applies the secret rules. */
     private void base64(String value, long offset, String section, String encoding) {
         try {
-            Matcher m = matcher(BASE64, value);
+            Matcher m = matcher(BASE64, value, deadline);
             for (int hits = 0; hits < 5 && m.find() && decoded < MAX_BASE64; hits++) {
                 String run = m.group();
                 run = run.substring(0, run.length() & ~3);
                 decoded++;
-                byte[] bytes;
-                try {
-                    bytes = Base64.getDecoder().decode(run);
-                } catch (IllegalArgumentException e) {
+                String text = decodeBase64(run);
+                if (text == null) {
                     continue;
                 }
-                long printable = 0;
-                for (byte b : bytes) {
-                    printable += b >= 0x20 && b < 0x7F || b == '\n' || b == '\r' ? 1 : 0;
-                }
-                if (printable * 10 < bytes.length * 9L) {
-                    continue;
-                }
-                String text = new String(bytes, StandardCharsets.US_ASCII);
                 String lower = text.toLowerCase(Locale.ROOT);
                 for (Rule rule : secrets) {
                     if (!wanted(rule, lower) || rule.entropy() > 0) {
                         continue;
                     }
-                    Matcher found = matcher(rule.pattern(), text);
+                    Matcher found = matcher(rule.pattern(), text, deadline);
                     if (found.find()) {
                         String secret = found.group(rule.group());
                         add(

@@ -64,14 +64,14 @@ final class DotNetTab extends DetailTab {
         info.setText(
                 Msg.get(
                         "dotnet.info",
-                        d.assemblyName(),
-                        d.assemblyVersion(),
-                        d.culture(),
-                        d.targetFramework(),
+                        view.shown(d.assemblyName()),
+                        view.shown(d.assemblyVersion()),
+                        view.shown(d.culture()),
+                        view.shown(d.targetFramework()),
                         d.webcilVersion() < 0 ? "-" : String.valueOf(d.webcilVersion()),
                         Msg.get(d.valid() ? "yes" : "no")));
         List<String> refs = d.references();
-        references.set(refs.size(), (r, c) -> refs.get(r));
+        references.set(refs.size(), (r, c) -> view.shown(refs.get(r)));
         List<String> user = d.userStrings();
         strings.clear();
         // There can be many user strings. Mask them in the background.

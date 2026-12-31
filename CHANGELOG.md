@@ -5,6 +5,11 @@ All notable changes to CrimsonWasm are documented in this file.
 ## Unreleased
 
 ### Security
+- The add-on now collects every secret value in a module. It hides each copy of a value in tabs,
+  exports, search results, the API and alerts, also after the finding limit.
+- The body of every private key is now hidden, also for a second key and when the key rule is off.
+- Base64 text that holds a secret is now hidden after the finding limit.
+- Section, import, export, assembly and toolchain text is now masked too.
 - Masked views and exports now hide the full body of a private key, and secrets after the finding
   limit. Every secret rule now runs on every shown text, also a rule that you turned off.
 - A custom section name can no longer make the Strings tab load a remote address.
@@ -12,6 +17,8 @@ All notable changes to CrimsonWasm are documented in this file.
 - Encodings other than gzip and deflate are not decoded, because they have no size limit.
 
 ### Changed
+- A private key header without key data no longer hides the text after it.
+- At 2,000 locations, a new URL takes the place of an older URL with the same host and path.
 - The vulnerability lookup sends public packages only: crates.io crates, npm packages from a public
   list or a public CDN path, and Go modules with a public prefix. You can add a deny list.
 - The vulnerability lookup no longer checks .NET assemblies. An assembly version is not a package
@@ -23,6 +30,11 @@ All notable changes to CrimsonWasm are documented in this file.
 - You can cancel a running export.
 
 ### Fixed
+- Large texts mask much faster. Old filter and view jobs stop when you change the selection.
+- A new URL or host is recorded and gets its alert after the location limit.
+- A second export no longer removes the cancel of the first export.
+- A search that reaches its time limit no longer reports "no match" for a module.
+- A full queue now lists a compressed module that has no module file name.
 - The Strings and Overview tabs and "Export all WAT" no longer block the panel.
 - A session change during an analysis no longer writes old results into the new session.
 - A response that is not an OSV answer is no longer cached as "no vulnerability".

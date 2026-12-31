@@ -17,6 +17,7 @@
  */
 package com.crimsonwall.crimsonwasm.capture;
 
+import com.crimsonwall.crimsonwasm.Fixtures;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import java.util.List;
 import org.zaproxy.zap.network.HttpEncodingGzip;
@@ -135,5 +136,22 @@ class IntakeTest {
                         other.body(), List.of(), "https://crimsonwall.com/crimson.bin", "GET", 200,
                         "application/octet-stream", "", 1, "test", "", "", 0, 0);
         assertFalse(Intake.likelyModule(binary));
+    }
+
+    @Test
+    void aGzipModuleWithoutAModuleNameIsLikelyAModule() {
+        byte[] body = Fixtures.gzip(Fixtures.wasm("CW-" + "crimson ".repeat(20)));
+        CaptureJob job =
+                Intake.probe(
+                        Fixtures.message(
+                                "https://crimsonwall.com/crimson-data",
+                                200,
+                                body,
+                                "Content-Type: application/octet-stream",
+                                "Content-Encoding: gzip"),
+                        1,
+                        "test",
+                        url -> false);
+        assertTrue(Intake.likelyModule(job));
     }
 }

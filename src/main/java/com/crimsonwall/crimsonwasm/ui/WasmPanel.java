@@ -46,6 +46,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
 import javax.swing.JButton;
@@ -103,9 +104,9 @@ public class WasmPanel extends AbstractPanel {
                     });
 
     /** The user sets this to stop a running export. */
-    private final AtomicBoolean cancelExport = new AtomicBoolean();
+    private final ExportJobs exports = new ExportJobs();
 
-    private final JButton cancel = Ui.button("toolbar.cancelExport", e -> cancelExport.set(true));
+    private final JButton cancel = Ui.button("toolbar.cancelExport", e -> exports.cancelAll());
     private final AtomicBoolean refreshPending = new AtomicBoolean();
     private final Runnable listener = this::inventoryChanged;
 
@@ -254,21 +255,24 @@ public class WasmPanel extends AbstractPanel {
     }
 
     /** Runs an export outside the Swing thread and the detail thread. */
-    private void export(Runnable work) {
-        cancelExport.set(false);
+    private void export(Consumer<BooleanSupplier> work) {
+        AtomicBoolean cancelled = exports.start();
         cancel.setEnabled(true);
         try {
             exporter.execute(
                     () -> {
                         try {
-                            work.run();
+                            work.accept(cancelled::get);
                         } catch (RuntimeException e) {
                             LOGGER.warn("CrimsonWasm export failed", e);
                         } finally {
-                            SwingUtilities.invokeLater(() -> cancel.setEnabled(false));
+                            exports.end(cancelled);
+                            // Another export can still run, so keep the button on for it.
+                            SwingUtilities.invokeLater(() -> cancel.setEnabled(exports.running()));
                         }
                     });
         } catch (RejectedExecutionException e) {
+            exports.end(cancelled);
             LOGGER.debug("The panel is closed", e);
         }
     }
@@ -619,7 +623,7 @@ public class WasmPanel extends AbstractPanel {
                 });
     }
 
-    private JPopupMenu exportMenu() {
+    JPopupMenu exportMenu() {
         JPopupMenu menu = new JPopupMenu();
         item(menu, "export.module", this::exportModule);
         item(menu, "export.all", this::exportAll);
@@ -653,7 +657,7 @@ public class WasmPanel extends AbstractPanel {
     }
 
     private interface FileWork {
-        void write(Path file) throws IOException;
+        void write(Path file, BooleanSupplier cancelled) throws IOException;
     }
 
     private void save(String suggested, FileWork work) {
@@ -667,9 +671,9 @@ public class WasmPanel extends AbstractPanel {
             return;
         }
         export(
-                () -> {
+                cancelled -> {
                     try {
-                        work.write(file.toPath());
+                        work.write(file.toPath(), cancelled);
                     } catch (IOException e) {
                         SwingUtilities.invokeLater(() -> message(e.getMessage()));
                     }
@@ -679,7 +683,7 @@ public class WasmPanel extends AbstractPanel {
     private void exportModule() {
         ModuleView v = view;
         if (v != null && v.data() != null) {
-            save(Exporter.fileName(v.entry()), file -> Files.write(file, v.data()));
+            save(Exporter.fileName(v.entry()), (file, cancelled) -> Files.write(file, v.data()));
         }
     }
 
@@ -691,10 +695,10 @@ public class WasmPanel extends AbstractPanel {
         }
         Path folder = chooser.getSelectedFile().toPath();
         export(
-                () -> {
+                cancelled -> {
                     int count = 0;
                     for (ModuleEntry m : core().inventory().modules()) {
-                        if (cancelExport.get()) {
+                        if (cancelled.getAsBoolean()) {
                             break;
                         }
                         byte[] data = m.isPlaceholder() ? null : core().bytes(m.id());
@@ -718,7 +722,7 @@ public class WasmPanel extends AbstractPanel {
         if (v != null) {
             save(
                     Exporter.fileName(v.entry()) + ".json",
-                    file ->
+                    (file, cancelled) ->
                             Files.writeString(
                                     file,
                                     Exporter.json(v.entry(), v.masker(), v.data(), v.reveal()),
@@ -731,7 +735,7 @@ public class WasmPanel extends AbstractPanel {
         if (v != null && v.result() != null) {
             save(
                     Exporter.fileName(v.entry()) + ".csv",
-                    file -> {
+                    (file, cancelled) -> {
                         try (BufferedWriter out = Files.newBufferedWriter(file)) {
                             Exporter.csv(out, v.result().strings(), v.masker(), v.reveal());
                         }
@@ -747,8 +751,8 @@ public class WasmPanel extends AbstractPanel {
         int from = (int) Math.max(0, Math.min(section.offset(), v.data().length));
         int to = (int) Math.min(v.data().length, from + section.size());
         save(
-                Exporter.baseName(section.name()) + ".bin",
-                file -> Files.write(file, Arrays.copyOfRange(v.data(), from, to)));
+                Exporter.baseName(v.shown(section.name())) + ".bin",
+                (file, cancelled) -> Files.write(file, Arrays.copyOfRange(v.data(), from, to)));
     }
 
     /** Writes the WAT text of one function, or of all functions when the index is negative. */
@@ -759,7 +763,7 @@ public class WasmPanel extends AbstractPanel {
         }
         save(
                 Exporter.fileName(v.entry()) + (index < 0 ? "" : "-func" + index) + ".wat",
-                file -> {
+                (file, cancelled) -> {
                     try (Writer out = Files.newBufferedWriter(file)) {
                         writeWat(
                                 out,
@@ -768,7 +772,7 @@ public class WasmPanel extends AbstractPanel {
                                 FunctionIndex.rows(v.result()),
                                 index,
                                 v::shown,
-                                cancelExport::get);
+                                cancelled);
                     }
                 });
     }
@@ -805,7 +809,7 @@ public class WasmPanel extends AbstractPanel {
             core().inventory().removeListener(listener);
         }
         executor.shutdownNow();
-        cancelExport.set(true);
+        exports.cancelAll();
         exporter.shutdownNow();
     }
 }
