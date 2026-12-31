@@ -112,6 +112,18 @@ final class GoBuildInfo {
         return false;
     }
 
+    /**
+     * Gets the version source of one line. The "mod" line names the application. A "=>" line shows
+     * that the build replaced the dependency before it.
+     */
+    private static String source(String kind, String[] lines, int index) {
+        if ("mod".equals(kind)) {
+            return VersionDetector.GO_MAIN;
+        }
+        boolean replaced = index + 1 < lines.length && lines[index + 1].startsWith("=>");
+        return replaced ? VersionDetector.GO_REPLACED : VersionDetector.GO_DEPENDENCY;
+    }
+
     /** Reads the version and the module list. */
     private void parse(WasmModule.DataSegment segment, int at, VersionDetector out) {
         int inSegment = at - segment.offset();
@@ -139,10 +151,11 @@ final class GoBuildInfo {
             return;
         }
         String list = new String(modules, 16, modules.length - 32, StandardCharsets.UTF_8);
-        for (String line : list.split("\n")) {
-            String[] parts = line.split("\t");
+        String[] lines = list.split("\n");
+        for (int i = 0; i < lines.length; i++) {
+            String[] parts = lines[i].split("\t");
             if (parts.length >= 3 && ("dep".equals(parts[0]) || "mod".equals(parts[0]))) {
-                out.add(parts[1], parts[2], "go build info", "high", at);
+                out.add(parts[1], parts[2], source(parts[0], lines, i), "high", at);
             }
         }
     }

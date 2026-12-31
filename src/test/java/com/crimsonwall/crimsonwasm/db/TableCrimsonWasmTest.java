@@ -91,4 +91,33 @@ class TableCrimsonWasmTest {
             assertEquals(0, table.load().size());
         }
     }
+
+    @Test
+    void savesEachSightingAndLimitsTheLocations() throws Exception {
+        Class.forName("org.hsqldb.jdbc.JDBCDriver");
+        try (Connection conn =
+                DriverManager.getConnection("jdbc:hsqldb:mem:crimson-limit", "sa", "")) {
+            TableCrimsonWasm table = new TableCrimsonWasm();
+            table.reconnect(conn);
+            Inventory inventory = new Inventory();
+            inventory.setStore(table);
+            ModuleEntry entry = new ModuleEntry("d".repeat(64));
+            Inventory.Added last = null;
+            for (int i = 1; i <= 200; i++) {
+                last =
+                        inventory.addLocation(
+                                entry,
+                                new Location(
+                                        "https://crimsonwall.com/a.wasm", "GET", 200, "", "", i,
+                                        "proxy", i, i, 1));
+            }
+            assertEquals(Inventory.Added.CAPPED, last);
+            assertEquals(50, inventory.get(entry.id()).locations().size());
+            ModuleEntry read = table.load().get(0);
+            assertEquals(50, read.locations().size());
+            assertEquals(200, read.hitCount());
+            assertEquals(200, read.lastSeen());
+            assertTrue(conn.getAutoCommit());
+        }
+    }
 }

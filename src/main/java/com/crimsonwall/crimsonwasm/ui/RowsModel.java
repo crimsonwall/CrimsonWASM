@@ -17,16 +17,22 @@
  */
 package com.crimsonwall.crimsonwasm.ui;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.BiFunction;
 import javax.swing.table.AbstractTableModel;
 
-/** A read only table model. It asks for a cell value only when the table paints the cell. */
+/**
+ * A read only table model. It asks for a cell value only one time. A sort reads each cell many
+ * times, so the model keeps the values.
+ */
 @SuppressWarnings("serial")
 final class RowsModel extends AbstractTableModel {
 
     private final String[] columns;
     private final Class<?>[] types;
     private int rows;
+    private final Map<Long, Object> values = new HashMap<>();
     private BiFunction<Integer, Integer, Object> cells = (r, c) -> "";
 
     RowsModel(String[] columns, Class<?>[] types) {
@@ -35,6 +41,7 @@ final class RowsModel extends AbstractTableModel {
     }
 
     void set(int rowCount, BiFunction<Integer, Integer, Object> source) {
+        values.clear();
         rows = rowCount;
         cells = source;
         fireTableDataChanged();
@@ -66,6 +73,7 @@ final class RowsModel extends AbstractTableModel {
 
     @Override
     public Object getValueAt(int row, int column) {
-        return cells.apply(row, column);
+        long key = (long) row * columns.length + column;
+        return values.computeIfAbsent(key, k -> cells.apply(row, column));
     }
 }

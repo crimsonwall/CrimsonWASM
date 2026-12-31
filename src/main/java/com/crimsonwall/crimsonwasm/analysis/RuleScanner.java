@@ -44,6 +44,9 @@ public final class RuleScanner {
     private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]{24,4096}+={0,2}");
 
     private final List<Rule> secrets;
+    /** Rules that hide text but give no findings here. These are the user rules. */
+    private final List<Rule> maskOnly;
+
     private final List<Rule> debug;
     private final Deadline deadline;
     private final List<Finding> findings = new ArrayList<>();
@@ -59,6 +62,18 @@ public final class RuleScanner {
      * @param deadline the time budget
      */
     public RuleScanner(List<Rule> secrets, Deadline deadline) {
+        this(secrets, deadline, List.of());
+    }
+
+    /**
+     * Makes a scanner that also hides the matches of more rules. These rules give no findings.
+     *
+     * @param secrets the secret rules
+     * @param deadline the time budget
+     * @param maskOnly the rules that only hide text
+     */
+    public RuleScanner(List<Rule> secrets, Deadline deadline, List<Rule> maskOnly) {
+        this.maskOnly = maskOnly.stream().filter(Rule::enabled).toList();
         this.secrets = secrets.stream().filter(Rule::enabled).toList();
         this.debug = Rule.defaultDebugRules().stream().filter(Rule::enabled).toList();
         this.deadline = deadline;
@@ -94,12 +109,26 @@ public final class RuleScanner {
     }
 
     /** A part of a text to hide. Keep is the number of first characters that stay visible. */
-    private record Range(int start, int end, int keep) {}
+    public record Range(int start, int end, int keep) {}
+
+    /**
+     * Finds the secret parts of a text. The maskers use this for each text that they show.
+     *
+     * @param text the text
+     * @param rules the secret rules
+     * @param deadline the time budget
+     * @return the ranges, or null when a rule reached its limit
+     */
+    public static List<Range> secretRanges(String text, List<Rule> rules, Deadline deadline) {
+        return new RuleScanner(rules, deadline).ranges(text, text.toLowerCase(Locale.ROOT));
+    }
 
     /** Finds the secret parts of a text. Returns null when a pattern reached its limit. */
     private List<Range> ranges(String text, String lower) {
         List<Range> list = new ArrayList<>();
-        for (Rule rule : secrets) {
+        List<Rule> all = new ArrayList<>(secrets);
+        all.addAll(maskOnly);
+        for (Rule rule : all) {
             if (!wanted(rule, lower)) {
                 continue;
             }

@@ -123,88 +123,166 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
         return value.length() > max ? value.substring(0, max) : value;
     }
 
+    /** Some statements that succeed or fail as one. */
+    private interface Work {
+        void run() throws SQLException;
+    }
+
+    /** Runs the work in one transaction. A failure keeps the old rows. */
+    private void transaction(Work work) throws SQLException {
+        conn.setAutoCommit(false);
+        boolean done = false;
+        try {
+            work.run();
+            conn.commit();
+            done = true;
+        } finally {
+            if (!done) {
+                conn.rollback();
+            }
+            conn.setAutoCommit(true);
+        }
+    }
+
     @Override
     public synchronized void save(ModuleEntry e) {
         if (conn == null) {
             return;
         }
         try {
-            delete(e.id());
-            try (PreparedStatement ps =
-                    conn.prepareStatement(
-                            "INSERT INTO " + MODULE + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
-                int i = 1;
-                ps.setString(i++, e.id());
-                ps.setLong(i++, e.size());
-                ps.setString(i++, e.kind().name());
-                ps.setString(i++, e.state().name());
-                ps.setString(i++, cut(e.name(), 512));
-                ps.setString(i++, cut(e.toolchain(), 512));
-                ps.setString(i++, cut(e.toolchainReason(), 2048));
-                ps.setBoolean(i++, e.partial());
-                ps.setLong(i++, e.firstSeen());
-                ps.setLong(i++, e.lastSeen());
-                ps.setString(i++, cut(e.notes(), 4096));
-                ps.setInt(i++, e.derivedHistoryId());
-                ps.setString(i, summary(e));
-                ps.executeUpdate();
-            }
-            try (PreparedStatement ps =
-                    conn.prepareStatement(
-                            "INSERT INTO "
-                                    + LOCATION
-                                    + " (MODULEID,URL,METHOD,STATUS,CONTENTTYPE,REFERER,HISTORYID,"
-                                    + "SOURCE,FIRSTTIME,LASTTIME,HITS) VALUES (?,?,?,?,?,?,?,?,?,?,?)")) {
-                for (Location l : e.locations()) {
-                    int i = 1;
-                    ps.setString(i++, e.id());
-                    ps.setString(i++, cut(l.url(), 8192));
-                    ps.setString(i++, cut(l.method(), 32));
-                    ps.setInt(i++, l.status());
-                    ps.setString(i++, cut(l.contentType(), 512));
-                    ps.setString(i++, cut(l.referer(), 8192));
-                    ps.setInt(i++, l.historyId());
-                    ps.setString(i++, cut(l.source(), 64));
-                    ps.setLong(i++, l.firstTime());
-                    ps.setLong(i++, l.lastTime());
-                    ps.setInt(i, l.hits());
-                    ps.addBatch();
-                }
-                // HSQLDB rejects an empty batch.
-                if (!e.locations().isEmpty()) {
-                    ps.executeBatch();
-                }
-            }
-            try (PreparedStatement ps =
-                    conn.prepareStatement(
-                            "INSERT INTO "
-                                    + FINDING
-                                    + " (MODULEID,RULEID,CATEGORY,SEVERITY,TITLE,EVIDENCE,FOFFSET,"
-                                    + "FLENGTH,DETAIL) VALUES (?,?,?,?,?,?,?,?,?)")) {
-                for (Finding f : e.findings()) {
-                    int i = 1;
-                    ps.setString(i++, e.id());
-                    ps.setString(i++, cut(f.ruleId(), 256));
-                    ps.setString(i++, f.category().name());
-                    ps.setString(i++, f.severity().name());
-                    ps.setString(i++, cut(f.title(), 512));
-                    ps.setString(i++, cut(f.maskedEvidence(), 1024));
-                    ps.setLong(i++, f.offset());
-                    ps.setInt(i++, f.length());
-                    // The detail of a secret can quote the value, so it is not saved.
-                    ps.setString(
-                            i,
-                            f.category() == FindingCategory.SECRET ? "" : cut(f.detail(), 4096));
-                    ps.addBatch();
-                }
-                if (!e.findings().isEmpty()) {
-                    ps.executeBatch();
-                }
-            }
-        } catch (SQLException ex) {
+            transaction(() -> writeAll(e));
+        } catch (SQLException | RuntimeException ex) {
             LOGGER.warn("Cannot save module {}", e.id(), ex);
         }
     }
+
+    @Override
+    public synchronized void saveSighting(ModuleEntry e, Location l, boolean added) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            transaction(() -> writeSighting(e, l, added));
+        } catch (SQLException | RuntimeException ex) {
+            LOGGER.warn("Cannot save a location of module {}", e.id(), ex);
+        }
+    }
+
+    /** Changes the last seen time and one location row. */
+    private void writeSighting(ModuleEntry e, Location l, boolean added) throws SQLException {
+        try (PreparedStatement ps =
+                conn.prepareStatement("UPDATE " + MODULE + " SET LASTSEEN = ? WHERE ID = ?")) {
+            ps.setLong(1, e.lastSeen());
+            ps.setString(2, e.id());
+            if (ps.executeUpdate() == 0) {
+                // The module is not saved yet, so write all of it.
+                writeAll(e);
+                return;
+            }
+        }
+        if (!added) {
+            try (PreparedStatement ps =
+                    conn.prepareStatement(
+                            "UPDATE "
+                                    + LOCATION
+                                    + " SET LASTTIME = ?, HITS = ? WHERE MODULEID = ? AND URL = ?"
+                                    + " AND HISTORYID = ? AND SOURCE = ? AND STATUS = ?")) {
+                ps.setLong(1, l.lastTime());
+                ps.setInt(2, l.hits());
+                ps.setString(3, e.id());
+                ps.setString(4, cut(l.url(), 8192));
+                ps.setInt(5, l.historyId());
+                ps.setString(6, cut(l.source(), 64));
+                ps.setInt(7, l.status());
+                if (ps.executeUpdate() > 0) {
+                    return;
+                }
+            }
+        }
+        writeLocations(e.id(), List.of(l));
+    }
+
+    /** Inserts location rows. */
+    private void writeLocations(String id, List<Location> locations) throws SQLException {
+        // HSQLDB rejects an empty batch.
+        if (locations.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps =
+                conn.prepareStatement(
+                        "INSERT INTO "
+                                + LOCATION
+                                + " (MODULEID,URL,METHOD,STATUS,CONTENTTYPE,REFERER,HISTORYID,"
+                                + "SOURCE,FIRSTTIME,LASTTIME,HITS) VALUES (?,?,?,?,?,?,?,?,?,?,?)")) {
+            for (Location l : locations) {
+                int i = 1;
+                ps.setString(i++, id);
+                ps.setString(i++, cut(l.url(), 8192));
+                ps.setString(i++, cut(l.method(), 32));
+                ps.setInt(i++, l.status());
+                ps.setString(i++, cut(l.contentType(), 512));
+                ps.setString(i++, cut(l.referer(), 8192));
+                ps.setInt(i++, l.historyId());
+                ps.setString(i++, cut(l.source(), 64));
+                ps.setLong(i++, l.firstTime());
+                ps.setLong(i++, l.lastTime());
+                ps.setInt(i, l.hits());
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
+
+    /** Replaces all rows of one module. */
+    private void writeAll(ModuleEntry e) throws SQLException {
+        deleteRows(e.id());
+        try (PreparedStatement ps =
+                conn.prepareStatement(
+                        "INSERT INTO " + MODULE + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+            int i = 1;
+            ps.setString(i++, e.id());
+            ps.setLong(i++, e.size());
+            ps.setString(i++, e.kind().name());
+            ps.setString(i++, e.state().name());
+            ps.setString(i++, cut(e.name(), 512));
+            ps.setString(i++, cut(e.toolchain(), 512));
+            ps.setString(i++, cut(e.toolchainReason(), 2048));
+            ps.setBoolean(i++, e.partial());
+            ps.setLong(i++, e.firstSeen());
+            ps.setLong(i++, e.lastSeen());
+            ps.setString(i++, cut(e.notes(), 4096));
+            ps.setInt(i++, e.derivedHistoryId());
+            ps.setString(i, summary(e));
+            ps.executeUpdate();
+        }
+        writeLocations(e.id(), e.locations());
+        try (PreparedStatement ps =
+                conn.prepareStatement(
+                        "INSERT INTO "
+                                + FINDING
+                                + " (MODULEID,RULEID,CATEGORY,SEVERITY,TITLE,EVIDENCE,FOFFSET,"
+                                + "FLENGTH,DETAIL) VALUES (?,?,?,?,?,?,?,?,?)")) {
+            for (Finding f : e.findings()) {
+                int i = 1;
+                ps.setString(i++, e.id());
+                ps.setString(i++, cut(f.ruleId(), 256));
+                ps.setString(i++, f.category().name());
+                ps.setString(i++, f.severity().name());
+                ps.setString(i++, cut(f.title(), 512));
+                ps.setString(i++, cut(f.maskedEvidence(), 1024));
+                ps.setLong(i++, f.offset());
+                ps.setInt(i++, f.length());
+                // The detail of a secret can quote the value, so it is not saved.
+                ps.setString(
+                        i,
+                        f.category() == FindingCategory.SECRET ? "" : cut(f.detail(), 4096));
+                ps.addBatch();
+            }
+            if (!e.findings().isEmpty()) {
+                ps.executeBatch();
+            }
+        }
+}
 
     private static String summary(ModuleEntry e) {
         JSONObject o = new JSONObject();
@@ -340,19 +418,24 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
             return;
         }
         try {
-            for (String sql :
-                    new String[] {
-                        "DELETE FROM " + LOCATION + " WHERE MODULEID = ?",
-                        "DELETE FROM " + FINDING + " WHERE MODULEID = ?",
-                        "DELETE FROM " + MODULE + " WHERE ID = ?"
-                    }) {
-                try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                    ps.setString(1, id);
-                    ps.executeUpdate();
-                }
-            }
+            transaction(() -> deleteRows(id));
         } catch (SQLException ex) {
             LOGGER.warn("Cannot delete module {}", id, ex);
+        }
+    }
+
+    /** Deletes the rows of one module. */
+    private void deleteRows(String id) throws SQLException {
+        for (String sql :
+                new String[] {
+                    "DELETE FROM " + LOCATION + " WHERE MODULEID = ?",
+                    "DELETE FROM " + FINDING + " WHERE MODULEID = ?",
+                    "DELETE FROM " + MODULE + " WHERE ID = ?"
+                }) {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, id);
+                ps.executeUpdate();
+            }
         }
     }
 

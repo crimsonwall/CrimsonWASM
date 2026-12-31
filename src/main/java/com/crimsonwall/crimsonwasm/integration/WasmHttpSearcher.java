@@ -29,6 +29,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.parosproxy.paros.model.HistoryReference;
 import org.parosproxy.paros.network.HttpMessage;
 import org.zaproxy.zap.extension.search.SearchMatch;
@@ -39,8 +41,12 @@ import org.zaproxy.zap.extension.search.SearchResult;
 /** Puts matches in decoded module strings into the ZAP Search tab. */
 public class WasmHttpSearcher implements HttpSearcher {
 
+    private static final Logger LOGGER = LogManager.getLogger(WasmHttpSearcher.class);
+
     private static final int MAX_PER_MODULE = 100;
     private static final int DEFAULT_MAX = 10_000;
+    /** The time budget of one search. A search can analyse many modules. */
+    private static final long SEARCH_MILLIS = 60_000;
 
     private final WasmCore core;
 
@@ -62,7 +68,12 @@ public class WasmHttpSearcher implements HttpSearcher {
     public List<SearchResult> search(Pattern pattern, boolean inverse, int maximumMatches) {
         List<SearchResult> results = new ArrayList<>();
         int max = maximumMatches > 0 ? maximumMatches : DEFAULT_MAX;
+        long end = System.currentTimeMillis() + SEARCH_MILLIS;
         for (ModuleEntry entry : core.inventory().modules()) {
+            if (System.currentTimeMillis() > end) {
+                LOGGER.warn("CrimsonWasm search stopped at the time limit. Results are not complete.");
+                break;
+            }
             if (entry.state() != ModuleState.ANALYSED || results.size() >= max) {
                 continue;
             }
@@ -70,8 +81,9 @@ public class WasmHttpSearcher implements HttpSearcher {
             if (msg == null) {
                 continue;
             }
-            List<String> found =
-                    matches(pattern, core.analysis(entry.id()), core.bytes(entry.id()), entry);
+            AnalysisResult analysis = core.analysis(entry.id());
+            Masker masker = core.masker(entry.id(), core.bytes(entry.id()));
+            List<String> found = matches(pattern, analysis, masker, end);
             if (inverse) {
                 if (found.isEmpty()) {
                     results.add(result(msg, pattern, ""));
@@ -90,14 +102,13 @@ public class WasmHttpSearcher implements HttpSearcher {
 
     /** Returns the matches in the strings of one module, masked. */
     static List<String> matches(
-            Pattern pattern, AnalysisResult result, byte[] data, ModuleEntry entry) {
+            Pattern pattern, AnalysisResult result, Masker masker, long end) {
         List<String> found = new ArrayList<>();
         if (result == null) {
             return found;
         }
-        Masker masker = new Masker(entry.findings(), data);
         for (WasmString string : result.strings()) {
-            if (found.size() >= MAX_PER_MODULE) {
+            if (found.size() >= MAX_PER_MODULE || System.currentTimeMillis() > end) {
                 break;
             }
             try {

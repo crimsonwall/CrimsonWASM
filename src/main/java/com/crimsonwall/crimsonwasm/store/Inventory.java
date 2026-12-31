@@ -43,8 +43,16 @@ public final class Inventory {
         /** The module is known and the location is new. */
         NEW_LOCATION,
         /** The location is known and the hit count went up. */
-        SEEN_AGAIN
+        SEEN_AGAIN,
+        /** The location limit is full. The new sighting adds a hit to a stored location. */
+        CAPPED
     }
+
+    /** The largest number of stored locations of one URL in one module. */
+    static final int MAX_LOCATIONS_PER_URL = 50;
+
+    /** The largest number of stored locations of one module. */
+    static final int MAX_LOCATIONS = 2_000;
 
     private final Map<String, ModuleEntry> modules = new LinkedHashMap<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -198,22 +206,62 @@ public final class Inventory {
                 result = Added.NEW_MODULE;
             } else {
                 int index = indexOf(entry, location);
+                if (index >= 0 && location.historyId() > 0) {
+                    return Added.DUPLICATE;
+                }
+                if (index >= 0) {
+                    result = Added.SEEN_AGAIN;
+                } else {
+                    index = fullIndex(entry, location);
+                    result = index < 0 ? Added.NEW_LOCATION : Added.CAPPED;
+                }
+                Location changedLocation = location;
                 if (index < 0) {
                     entry.locations().add(location);
-                    result = Added.NEW_LOCATION;
-                } else if (location.historyId() > 0) {
-                    return Added.DUPLICATE;
                 } else {
-                    entry.locations()
-                            .set(index, entry.locations().get(index).hit(location.lastTime()));
-                    result = Added.SEEN_AGAIN;
+                    changedLocation = entry.locations().get(index).hit(location.lastTime());
+                    entry.locations().set(index, changedLocation);
                 }
                 entry.setLastSeen(Math.max(entry.lastSeen(), location.lastTime()));
+                persistSighting(entry, changedLocation, result == Added.NEW_LOCATION);
             }
-            persist(entry);
+            if (result == Added.NEW_MODULE) {
+                persist(entry);
+            }
         }
         changed();
         return result;
+    }
+
+    /**
+     * Returns the stored location that takes the hit when a limit is full, or -1 when there is room.
+     */
+    private static int fullIndex(ModuleEntry entry, Location location) {
+        int count = 0;
+        int last = -1;
+        for (int i = 0; i < entry.locations().size(); i++) {
+            if (entry.locations().get(i).url().equals(location.url())) {
+                count++;
+                last = i;
+            }
+        }
+        if (count >= MAX_LOCATIONS_PER_URL) {
+            return last;
+        }
+        return entry.locations().size() >= MAX_LOCATIONS ? entry.locations().size() - 1 : -1;
+    }
+
+    /** Saves one sighting. A store error must not stop the capture. */
+    private void persistSighting(ModuleEntry entry, Location location, boolean added) {
+        InventoryStore s = store;
+        if (s == null) {
+            return;
+        }
+        try {
+            s.saveSighting(entry, location, added);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Cannot save a location of module {}", entry.id(), e);
+        }
     }
 
     private static int indexOf(ModuleEntry entry, Location location) {

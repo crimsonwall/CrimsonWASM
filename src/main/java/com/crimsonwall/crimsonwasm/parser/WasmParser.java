@@ -35,6 +35,8 @@ public final class WasmParser {
     private static final int MAX_SECTIONS = 10_000;
     private static final int MAX_PARAMS = 1_000;
     private static final int MAX_WARNINGS = 50;
+    /** The largest number of list items in all sections of one module. */
+    private static final int MAX_TOTAL_ITEMS = 2_000_000;
 
     private static final String[] SECTION_NAMES = {
         "custom", "type", "import", "function", "table", "memory", "global",
@@ -44,6 +46,12 @@ public final class WasmParser {
     private final byte[] data;
     private final Deadline deadline;
     private final WasmModule module = new WasmModule();
+
+    /** The number of list items that the parser read. */
+    private long items;
+
+    /** One bit for each standard section id that the parser read. */
+    private int seenSections;
 
     /** The defined function count and offsets wait for all imports. */
     private final List<Integer> definedTypes = new ArrayList<>();
@@ -125,6 +133,14 @@ public final class WasmParser {
                 return;
             }
             module.sections.add(new WasmSection(name, id, start, size));
+            // The specification permits each standard section one time only.
+            if (id < SECTION_NAMES.length) {
+                if ((seenSections & (1 << id)) != 0) {
+                    fail("section " + name + " occurs more than one time: not read");
+                    return;
+                }
+                seenSections |= 1 << id;
+            }
             known(id, body);
         } catch (ParseException e) {
             fail("section " + name + ": " + e.getMessage());
@@ -149,6 +165,16 @@ public final class WasmParser {
             }
             default -> warn("unknown section id " + id);
         }
+    }
+
+    /** Reads a list size and adds it to the total of the module. */
+    private int count(ByteReader r, int max) {
+        int n = r.count(max);
+        items += n;
+        if (items > MAX_TOTAL_ITEMS) {
+            throw r.error("too many items in the module");
+        }
+        return n;
     }
 
     /** Stops the section when no time remains. */
@@ -202,7 +228,7 @@ public final class WasmParser {
 
     /** Reads the type section. */
     private void types(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             if (r.u8() != 0x60) {
@@ -217,8 +243,8 @@ public final class WasmParser {
     }
 
     /** Reads a list of value types. */
-    private static List<String> valueTypes(ByteReader r) {
-        int n = r.count(MAX_PARAMS);
+    private List<String> valueTypes(ByteReader r) {
+        int n = count(r, MAX_PARAMS);
         List<String> list = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             list.add(valueType(r));
@@ -251,7 +277,7 @@ public final class WasmParser {
 
     /** Reads the import section. */
     private void imports(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             String mod = r.name();
@@ -304,7 +330,7 @@ public final class WasmParser {
 
     /** Reads the function section. */
     private void functions(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             definedTypes.add((int) Math.min(r.u32(), Integer.MAX_VALUE));
         }
@@ -312,7 +338,7 @@ public final class WasmParser {
 
     /** Reads the table section. */
     private void tables(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             // A table with an init expression starts with 0x40 0x00.
@@ -334,7 +360,7 @@ public final class WasmParser {
 
     /** Reads the memory section. */
     private void memories(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             Limits l = limits(r);
@@ -346,7 +372,7 @@ public final class WasmParser {
 
     /** Reads the global section. */
     private void globals(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             valueType(r);
@@ -394,7 +420,7 @@ public final class WasmParser {
     /** Reads the export section. */
     private void exports(ByteReader r) {
         String[] kinds = {"func", "table", "memory", "global", "tag"};
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             String name = r.name();
@@ -409,7 +435,7 @@ public final class WasmParser {
 
     /** Records the function bodies. */
     private void code(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             long size = r.u32();
@@ -424,7 +450,7 @@ public final class WasmParser {
 
     /** Records the data segments. */
     private void dataSection(ByteReader r) {
-        int n = r.count(MAX_ITEMS);
+        int n = count(r, MAX_ITEMS);
         for (int i = 0; i < n; i++) {
             checkTime();
             long flags = r.u32();
@@ -480,7 +506,7 @@ public final class WasmParser {
             if (id == 0) {
                 fields.put("moduleName", sub.name());
             } else if (id == 1) {
-                int n = sub.count(MAX_ITEMS);
+                int n = count(sub, MAX_ITEMS);
                 for (int i = 0; i < n; i++) {
                     checkTime();
                     int index = (int) Math.min(sub.u32(), Integer.MAX_VALUE);
@@ -498,10 +524,10 @@ public final class WasmParser {
 
     /** Reads the tools that made the module. */
     private void producers(ByteReader r, Map<String, String> fields) {
-        int n = r.count(100);
+        int n = count(r, 100);
         for (int i = 0; i < n; i++) {
             String field = r.name();
-            int values = r.count(1_000);
+            int values = count(r, 1_000);
             for (int j = 0; j < values; j++) {
                 checkTime();
                 String name = r.name();
@@ -512,7 +538,7 @@ public final class WasmParser {
 
     /** Reads the target features. */
     private void features(ByteReader r, Map<String, String> fields) {
-        int n = r.count(1_000);
+        int n = count(r, 1_000);
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < n; i++) {
             char prefix = (char) r.u8();
@@ -537,7 +563,7 @@ public final class WasmParser {
                 fields.put("tableSize", Long.toString(sub.u32()));
                 fields.put("tableAlignment", Long.toString(sub.u32()));
             } else if (id == 2) {
-                int n = sub.count(1_000);
+                int n = count(sub, 1_000);
                 List<String> needed = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
                     needed.add(sub.name());

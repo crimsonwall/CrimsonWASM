@@ -25,6 +25,7 @@ import com.crimsonwall.crimsonwasm.engine.WasmEngine;
 import com.crimsonwall.crimsonwasm.osv.HttpOsvTransport;
 import com.crimsonwall.crimsonwasm.osv.OsvCache;
 import com.crimsonwall.crimsonwasm.osv.OsvClient;
+import com.crimsonwall.crimsonwasm.osv.OsvTransport;
 import com.crimsonwall.crimsonwasm.model.AnalysisResult;
 import com.crimsonwall.crimsonwasm.model.Finding;
 import com.crimsonwall.crimsonwasm.model.ModuleKind;
@@ -47,7 +48,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
@@ -72,6 +76,12 @@ public final class WasmCore {
     private final OsvClient osv;
     private final Set<String> knownUrls = ConcurrentHashMap.newKeySet();
     private final AtomicLong generation = new AtomicLong();
+
+    /** Guards each write of a job. A session change uses it too. */
+    private final ReentrantLock sessionLock = new ReentrantLock();
+
+    /** The longest wait for a running write when the session changes. */
+    private static final long SESSION_WAIT_MILLIS = 5_000;
     private final CaptureWorker worker;
     private final FileStore fileStore;
     private final Effects effects;
@@ -85,10 +95,26 @@ public final class WasmCore {
      * @param historyBytes returns the decoded response body of a history id, or null
      */
     public WasmCore(Path home, Effects effects, IntFunction<byte[]> historyBytes) {
+        this(home, effects, historyBytes, new HttpOsvTransport(8000));
+    }
+
+    /**
+     * Creates the core with a transport for the vulnerability lookup.
+     *
+     * @param home the CrimsonWasm folder
+     * @param effects the actions after a capture
+     * @param historyBytes returns the decoded response body of a history id, or null
+     * @param transport sends the lookup requests
+     */
+    public WasmCore(
+            Path home,
+            Effects effects,
+            IntFunction<byte[]> historyBytes,
+            OsvTransport transport) {
         this.settings = new WasmSettings(home);
         this.osv =
                 new OsvClient(
-                        new HttpOsvTransport(8000),
+                        transport,
                         new OsvCache(home.resolve("osv-cache.json"), settings.osvCacheDays()));
         this.rules = new SecretRules(home);
         this.effects = effects;
@@ -186,12 +212,41 @@ public final class WasmCore {
         return entry;
     }
 
+    /**
+     * Runs a step only when the job belongs to the current session. A session change waits for the
+     * step.
+     *
+     * @param jobGeneration the generation of the job
+     * @param step the write or effect
+     * @return true when the step ran
+     */
+    public boolean ifCurrent(long jobGeneration, Runnable step) {
+        sessionLock.lock();
+        try {
+            if (jobGeneration != generation.get()) {
+                return false;
+            }
+            step.run();
+            return true;
+        } finally {
+            sessionLock.unlock();
+        }
+    }
+
     private void add(ModuleEntry template, CaptureJob job) {
         Location location = location(job);
-        Inventory.Added added = inventory.addLocation(template, location);
-        knownUrls.add(job.url());
-        if (added != Inventory.Added.DUPLICATE) {
-            effects.located(inventory.get(template.id()), location, job, added);
+        AtomicReference<Inventory.Added> added = new AtomicReference<>();
+        ifCurrent(
+                job.generation(),
+                () -> {
+                    added.set(inventory.addLocation(template, location));
+                    knownUrls.add(job.url());
+                });
+        if (added.get() != null && added.get() != Inventory.Added.DUPLICATE) {
+            ModuleEntry entry = inventory.get(template.id());
+            if (entry != null) {
+                effects.located(entry, location, job, added.get());
+            }
         }
     }
 
@@ -219,7 +274,7 @@ public final class WasmCore {
         if (data == null) {
             if (job.url().split("[?#]", 2)[0].matches("(?i).*\\.(wasm|dll)")) {
                 ModuleEntry entry = placeholder(job, ModuleState.FAILED);
-                entry.setWarnings(List.of("Damaged content encoding"));
+                entry.setWarnings(List.of("Damaged or unsupported content encoding"));
                 add(entry, job);
             }
             return;
@@ -242,9 +297,14 @@ public final class WasmCore {
         }
         ModuleEntry known = inventory.get(sha);
         if (known != null && known.state() == ModuleState.ANALYSED) {
-            fileStore.write(sha, data);
-            removePlaceholder(job);
-            add(known, job);
+            if (ifCurrent(
+                    job.generation(),
+                    () -> {
+                        fileStore.write(sha, data);
+                        removePlaceholder(job);
+                    })) {
+                add(known, job);
+            }
             return;
         }
 
@@ -261,45 +321,76 @@ public final class WasmCore {
             entry.setState(ModuleState.FAILED);
         } else {
             fill(entry, result);
-            cache.put(sha, result);
-            if (settings.osvEnabled()) {
-                // Check each component version against the OSV database. The call uses a cache.
-                // One bad lookup must not stop the analysis.
-                try {
-                    List<Finding> vulnerabilities = osv.lookup(result);
-                    if (!vulnerabilities.isEmpty()) {
-                        List<Finding> all = new ArrayList<>(entry.findings());
-                        all.addAll(vulnerabilities);
-                        entry.setFindings(all);
-                    }
-                } catch (RuntimeException e) {
-                    LOGGER.debug("OSV lookup failed for {}: {}", sha, e.getMessage());
-                }
+            // Do not send names of a closed session.
+            if (settings.osvEnabled() && job.generation() == generation.get()) {
+                lookUp(entry, result);
             }
         }
         addCaptureWarnings(entry, job);
-        fileStore.write(sha, data);
-        removePlaceholder(job);
         Location location = location(job);
-        Inventory.Added added = inventory.addLocation(entry, location);
-        knownUrls.add(job.url());
-        if (known != null) {
-            // The entry existed without an analysis.
-            inventory.update(
-                    sha,
-                    m -> {
-                        if (result != null) {
-                            fill(m, result);
-                        }
-                    });
+        AtomicReference<Inventory.Added> added = new AtomicReference<>();
+        // The analysis can be slow. The user can change the session in that time.
+        boolean current =
+                ifCurrent(
+                        job.generation(),
+                        () -> {
+                            if (result != null) {
+                                cache.put(sha, result);
+                            }
+                            fileStore.write(sha, data);
+                            removePlaceholder(job);
+                            added.set(inventory.addLocation(entry, location));
+                            knownUrls.add(job.url());
+                            if (known != null && result != null) {
+                                // The entry existed without an analysis.
+                                inventory.update(sha, m -> applyAnalysis(m, entry));
+                            }
+                        });
+        if (!current) {
+            return;
         }
         // The analysed() call raises the alerts for all URLs, so a known module skips located().
-        if (added != Inventory.Added.DUPLICATE && (known == null || result == null)) {
-            effects.located(inventory.get(sha), location, job, added);
+        ModuleEntry stored = inventory.get(sha);
+        if (stored != null
+                && added.get() != Inventory.Added.DUPLICATE
+                && (known == null || result == null)) {
+            effects.located(stored, location, job, added.get());
         }
-        if (result != null) {
-            effects.analysed(inventory.get(sha), result, data, job);
+        stored = inventory.get(sha);
+        if (result != null && stored != null && job.generation() == generation.get()) {
+            effects.analysed(stored, result, data, job);
         }
+    }
+
+    /** Adds the known vulnerabilities to an entry. One bad lookup must not stop the analysis. */
+    private void lookUp(ModuleEntry entry, AnalysisResult result) {
+        try {
+            List<Finding> vulnerabilities = osv.lookup(result, settings.osvDenyList());
+            if (!vulnerabilities.isEmpty()) {
+                List<Finding> all = new ArrayList<>(entry.findings());
+                all.addAll(vulnerabilities);
+                entry.setFindings(all);
+            }
+        } catch (RuntimeException e) {
+            LOGGER.debug("OSV lookup failed for {}: {}", entry.id(), e.getMessage());
+        }
+    }
+
+    /** Copies the new analysis into a stored entry. The notes and locations stay. */
+    private static void applyAnalysis(ModuleEntry target, ModuleEntry source) {
+        target.setState(source.state());
+        target.setKind(source.kind());
+        target.setSize(source.size());
+        target.setPartial(source.partial());
+        target.setToolchain(source.toolchain());
+        target.setToolchainReason(source.toolchainReason());
+        target.setFunctionCount(source.functionCount());
+        target.setVersions(source.versions());
+        // The source also holds the capture warnings and the OSV findings.
+        target.setWarnings(source.warnings());
+        target.setFindings(source.findings());
+        target.setAssemblyName(source.assemblyName());
+        target.setAssemblyVersion(source.assemblyVersion());
     }
 
     /** Adds warnings for a partial response, and for a wrong content type or file name. */
@@ -344,7 +435,8 @@ public final class WasmCore {
 
     private AnalysisResult analyse(byte[] data) {
         try {
-            return engine.analyze(data, settings.analysisOptions());
+            return engine.analyze(
+                    data, settings.analysisOptions(), rules.builtInRules(), rules.userRules());
         } catch (RuntimeException | StackOverflowError | OutOfMemoryError e) {
             LOGGER.warn("The analysis failed", e);
             return null;
@@ -396,7 +488,7 @@ public final class WasmCore {
     /** Returns the masker of a module. */
     public Masker masker(String id, byte[] data) {
         ModuleEntry entry = inventory.get(id);
-        return new Masker(entry == null ? List.of() : entry.findings(), data);
+        return new Masker(entry == null ? List.of() : entry.findings(), data, rules.maskRules());
     }
 
     /** Loads the saved inventory of the current session. */
@@ -408,20 +500,45 @@ public final class WasmCore {
 
     /** Drops all work and memory data before the session changes. */
     public void sessionClosing() {
+        stopWrites(
+                () -> {
+                    worker.clear();
+                    cache.clear();
+                    knownUrls.clear();
+                    inventory.unload();
+                });
+    }
+
+    /**
+     * Makes all older jobs stale, then runs the change. It waits for a running write. The wait has a
+     * limit, because an effect can need the Swing thread that calls this method.
+     */
+    private void stopWrites(Runnable change) {
         generation.incrementAndGet();
-        worker.clear();
-        cache.clear();
-        knownUrls.clear();
-        inventory.unload();
+        boolean locked = false;
+        try {
+            locked = sessionLock.tryLock(SESSION_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            change.run();
+        } finally {
+            if (locked) {
+                sessionLock.unlock();
+            }
+        }
     }
 
     /** Deletes the inventory of the current session. */
     public void clear() {
-        generation.incrementAndGet();
-        worker.clear();
-        cache.clear();
-        knownUrls.clear();
-        inventory.clear();
+        stopWrites(
+                () -> {
+                    worker.clear();
+                    cache.clear();
+                    knownUrls.clear();
+                    inventory.clear();
+                });
     }
 
     /** Deletes module files that this session does not use. */
@@ -444,8 +561,9 @@ public final class WasmCore {
     }
 
     public void shutdown() {
+        // A job that still runs must not write after the unload.
+        stopWrites(cache::clear);
         worker.stop();
-        cache.clear();
     }
 
     // The methods below return JDK types only. Other add-ons call them without a dependency.
@@ -485,8 +603,32 @@ public final class WasmCore {
         if (result == null) {
             return null;
         }
-        String text = engine.buildDerivedText(result, settings.derivedTextKb() * 1024);
-        return reveal ? text : masker(id, bytes(id)).mask(text);
+        int max = settings.derivedTextKb() * 1024;
+        if (reveal) {
+            return engine.buildDerivedText(result, max);
+        }
+        Masker masker = masker(id, bytes(id));
+        // Mask each string first, because a key body can fill many strings.
+        List<WasmString> safe =
+                result.strings().stream()
+                        .map(
+                                s ->
+                                        new WasmString(
+                                                masker.mask(s),
+                                                s.offset(),
+                                                s.section(),
+                                                s.encoding()))
+                        .toList();
+        return masker.mask(engine.buildDerivedText(withStrings(result, safe), max));
+    }
+
+    /** Returns a copy of the result with other strings. */
+    private static AnalysisResult withStrings(AnalysisResult r, List<WasmString> strings) {
+        return new AnalysisResult(
+                r.sha256(), r.size(), r.kind(), r.wasmVersion(), r.partial(), r.warnings(),
+                r.sections(), r.imports(), r.exports(), r.functionCount(), r.memory(), r.table(),
+                r.startFunction(), r.customSections(), r.toolchain(), r.toolchainReason(),
+                r.versions(), strings, r.findings(), r.dotNet());
     }
 
     /** Returns one page of strings, with masked secrets. */
@@ -520,7 +662,7 @@ public final class WasmCore {
             return list;
         }
         byte[] data = bytes(id);
-        Masker masker = new Masker(entry.findings(), data);
+        Masker masker = masker(id, data);
         for (Finding f : entry.findings()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("apiVersion", API_VERSION);

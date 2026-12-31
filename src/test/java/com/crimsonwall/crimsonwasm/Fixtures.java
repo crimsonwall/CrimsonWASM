@@ -48,6 +48,33 @@ public final class Fixtures {
         return out.toByteArray();
     }
 
+    /** Returns a module with one passive data segment for each text. */
+    public static byte[] dataModule(String... texts) {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        number(body, texts.length);
+        for (String text : texts) {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            body.write(1);
+            number(body, bytes.length);
+            body.writeBytes(bytes);
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(new byte[] {0, 0x61, 0x73, 0x6D, 1, 0, 0, 0, 11});
+        number(out, body.size());
+        out.writeBytes(body.toByteArray());
+        return out.toByteArray();
+    }
+
+    /** Writes an unsigned LEB128 number. */
+    private static void number(ByteArrayOutputStream out, long value) {
+        long v = value;
+        do {
+            int part = (int) (v & 0x7F);
+            v >>>= 7;
+            out.write(v != 0 ? part | 0x80 : part);
+        } while (v != 0);
+    }
+
     public static byte[] gzip(byte[] data) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (GZIPOutputStream gz = new GZIPOutputStream(out)) {

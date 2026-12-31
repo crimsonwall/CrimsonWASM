@@ -27,6 +27,7 @@ import com.crimsonwall.crimsonwasm.model.ModuleKind;
 import com.crimsonwall.crimsonwasm.model.WasmSection;
 import com.crimsonwall.crimsonwasm.store.Exporter;
 import com.crimsonwall.crimsonwasm.store.Location;
+import com.crimsonwall.crimsonwasm.store.Masker;
 import com.crimsonwall.crimsonwasm.store.ModuleEntry;
 import java.awt.BorderLayout;
 import java.io.BufferedWriter;
@@ -44,6 +45,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntFunction;
+import java.util.function.UnaryOperator;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -88,6 +93,19 @@ public class WasmPanel extends AbstractPanel {
                         t.setDaemon(true);
                         return t;
                     });
+    /** Exports run on their own thread, so the module details still load. */
+    private final ExecutorService exporter =
+            Executors.newSingleThreadExecutor(
+                    r -> {
+                        Thread t = new Thread(r, "ZAP-CrimsonWasm-export");
+                        t.setDaemon(true);
+                        return t;
+                    });
+
+    /** The user sets this to stop a running export. */
+    private final AtomicBoolean cancelExport = new AtomicBoolean();
+
+    private final JButton cancel = Ui.button("toolbar.cancelExport", e -> cancelExport.set(true));
     private final AtomicBoolean refreshPending = new AtomicBoolean();
     private final Runnable listener = this::inventoryChanged;
 
@@ -182,9 +200,11 @@ public class WasmPanel extends AbstractPanel {
         bar.setFloatable(false);
         bar.add(Ui.button("toolbar.scan", e -> extension.historyScanner().start()));
         bar.add(Ui.button("toolbar.import", e -> importFile()));
-        javax.swing.JButton export = Ui.button("toolbar.export", e -> {});
+        JButton export = Ui.button("toolbar.export", e -> {});
         export.addActionListener(e -> exportMenu().show(export, 0, export.getHeight()));
         bar.add(export);
+        cancel.setEnabled(false);
+        bar.add(cancel);
         bar.add(
                 Ui.button(
                         "toolbar.refetch",
@@ -226,6 +246,26 @@ public class WasmPanel extends AbstractPanel {
                             work.run();
                         } catch (RuntimeException e) {
                             LOGGER.warn("CrimsonWasm background work failed", e);
+                        }
+                    });
+        } catch (RejectedExecutionException e) {
+            LOGGER.debug("The panel is closed", e);
+        }
+    }
+
+    /** Runs an export outside the Swing thread and the detail thread. */
+    private void export(Runnable work) {
+        cancelExport.set(false);
+        cancel.setEnabled(true);
+        try {
+            exporter.execute(
+                    () -> {
+                        try {
+                            work.run();
+                        } catch (RuntimeException e) {
+                            LOGGER.warn("CrimsonWasm export failed", e);
+                        } finally {
+                            SwingUtilities.invokeLater(() -> cancel.setEnabled(false));
                         }
                     });
         } catch (RejectedExecutionException e) {
@@ -395,8 +435,13 @@ public class WasmPanel extends AbstractPanel {
                                     .map(core.inventory()::get)
                                     .filter(m -> m != null)
                                     .toList();
-                    AnalysisResult previous =
-                            others.isEmpty() ? null : core.analysis(others.get(0).id());
+                    AnalysisResult previous = null;
+                    Masker previousMasker = null;
+                    if (!others.isEmpty()) {
+                        String other = others.get(0).id();
+                        previous = core.analysis(other);
+                        previousMasker = core.masker(other, core.bytes(other));
+                    }
                     ModuleView loaded =
                             new ModuleView(
                                     entry,
@@ -405,7 +450,8 @@ public class WasmPanel extends AbstractPanel {
                                     core.masker(id, data),
                                     show,
                                     others,
-                                    previous);
+                                    previous,
+                                    previousMasker);
                     SwingUtilities.invokeLater(
                             () -> {
                                 if (job == version) {
@@ -620,7 +666,7 @@ public class WasmPanel extends AbstractPanel {
         if (file.exists() && !confirm(Msg.get("confirm.overwrite", file.getName()))) {
             return;
         }
-        background(
+        export(
                 () -> {
                     try {
                         work.write(file.toPath());
@@ -644,10 +690,13 @@ public class WasmPanel extends AbstractPanel {
             return;
         }
         Path folder = chooser.getSelectedFile().toPath();
-        background(
+        export(
                 () -> {
                     int count = 0;
                     for (ModuleEntry m : core().inventory().modules()) {
+                        if (cancelExport.get()) {
+                            break;
+                        }
                         byte[] data = m.isPlaceholder() ? null : core().bytes(m.id());
                         if (data == null) {
                             continue;
@@ -712,17 +761,41 @@ public class WasmPanel extends AbstractPanel {
                 Exporter.fileName(v.entry()) + (index < 0 ? "" : "-func" + index) + ".wat",
                 file -> {
                     try (Writer out = Files.newBufferedWriter(file)) {
-                        for (FunctionIndex.Row row : FunctionIndex.rows(v.result())) {
-                            if (index < 0 ? !row.imported() : row.index() == index) {
-                                out.write(
-                                        v.shown(
-                                                core().engine()
-                                                        .functionWat(v.data(), row.index())));
-                                out.write("\n");
-                            }
-                        }
+                        writeWat(
+                                out,
+                                // Parse the module one time for all functions.
+                                core().engine().functionPrinter(v.data()),
+                                FunctionIndex.rows(v.result()),
+                                index,
+                                v::shown,
+                                cancelExport::get);
                     }
                 });
+    }
+
+    /**
+     * Writes the WAT text of the chosen functions to a stream.
+     *
+     * @param index the function index, or a negative value for all local functions
+     */
+    static void writeWat(
+            Writer out,
+            IntFunction<String> printer,
+            List<FunctionIndex.Row> rows,
+            int index,
+            UnaryOperator<String> shown,
+            BooleanSupplier cancelled)
+            throws IOException {
+        for (FunctionIndex.Row row : rows) {
+            if (cancelled.getAsBoolean()) {
+                out.write(";; The export was cancelled.\n");
+                return;
+            }
+            if (index < 0 ? !row.imported() : row.index() == index) {
+                out.write(shown.apply(printer.apply(row.index())));
+                out.write("\n");
+            }
+        }
     }
 
     /** Stops the timer and the thread, and removes the listener. */
@@ -732,5 +805,7 @@ public class WasmPanel extends AbstractPanel {
             core().inventory().removeListener(listener);
         }
         executor.shutdownNow();
+        cancelExport.set(true);
+        exporter.shutdownNow();
     }
 }

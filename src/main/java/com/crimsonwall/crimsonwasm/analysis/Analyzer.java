@@ -22,6 +22,7 @@ import com.crimsonwall.crimsonwasm.engine.AnalysisOptions;
 import com.crimsonwall.crimsonwasm.model.AnalysisResult;
 import com.crimsonwall.crimsonwasm.model.CustomSection;
 import com.crimsonwall.crimsonwasm.model.DotNetInfo;
+import com.crimsonwall.crimsonwasm.model.Finding;
 import com.crimsonwall.crimsonwasm.model.FindingCategory;
 import com.crimsonwall.crimsonwasm.model.Limits;
 import com.crimsonwall.crimsonwasm.model.ModuleKind;
@@ -58,10 +59,23 @@ public final class Analyzer {
      * @param secretRules the secret rules
      */
     public Analyzer(byte[] data, AnalysisOptions options, List<Rule> secretRules) {
+        this(data, options, secretRules, List.of());
+    }
+
+    /**
+     * Makes an analyzer that also hides the matches of more rules in the evidence text.
+     *
+     * @param data the module bytes
+     * @param options the settings
+     * @param secretRules the secret rules
+     * @param maskOnly the rules that only hide text
+     */
+    public Analyzer(
+            byte[] data, AnalysisOptions options, List<Rule> secretRules, List<Rule> maskOnly) {
         this.data = data;
         this.options = options;
         this.deadline = new Deadline(options.timeBudgetMillis());
-        this.rules = new RuleScanner(secretRules, deadline);
+        this.rules = new RuleScanner(secretRules, deadline, maskOnly);
         this.versions = new VersionDetector(deadline);
     }
 
@@ -342,7 +356,7 @@ public final class Analyzer {
             return new AnalysisResult(
                     sha256, data.length, kind, 0, partial, warnings, List.of(), List.of(),
                     List.of(), 0, new Limits(0, -1), new Limits(0, -1), -1, List.of(),
-                    toolchain.name(), toolchain.reason(), found, strings, rules.findings(), info);
+                    toolchain.name(), toolchain.reason(), found, strings, secretFindings(), info);
         }
         Limits none = new Limits(0, -1);
         return new AnalysisResult(
@@ -364,7 +378,27 @@ public final class Analyzer {
                 toolchain.reason(),
                 found,
                 strings,
-                rules.findings(),
+                secretFindings(),
                 info);
+    }
+
+    /** Returns the findings. A private key finding covers the full key, not only the header. */
+    private List<Finding> secretFindings() {
+        return rules.findings().stream()
+                .map(
+                        f ->
+                                PrivateKeyBlock.RULE_ID.equals(f.ruleId())
+                                        ? new Finding(
+                                                f.ruleId(),
+                                                f.category(),
+                                                f.severity(),
+                                                f.title(),
+                                                f.maskedEvidence(),
+                                                f.offset(),
+                                                PrivateKeyBlock.byteLength(
+                                                        data, f.offset(), f.length()),
+                                                f.detail())
+                                        : f)
+                .toList();
     }
 }

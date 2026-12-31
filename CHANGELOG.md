@@ -2,6 +2,35 @@
 
 All notable changes to CrimsonWasm are documented in this file.
 
+## Unreleased
+
+### Security
+- Masked views and exports now hide the full body of a private key, and secrets after the finding
+  limit. Every secret rule now runs on every shown text, also a rule that you turned off.
+- A custom section name can no longer make the Strings tab load a remote address.
+- A module with repeated sections or very large lists can no longer use all the ZAP memory.
+- Encodings other than gzip and deflate are not decoded, because they have no size limit.
+
+### Changed
+- The vulnerability lookup sends public packages only: crates.io crates, npm packages from a public
+  list or a public CDN path, and Go modules with a public prefix. You can add a deny list.
+- The vulnerability lookup no longer checks .NET assemblies. An assembly version is not a package
+  version, so it gave false High alerts.
+- The lookup now uses the ZAP proxy and SOCKS options.
+
+### Added
+- You can turn on the built-in secret rules that are off by default.
+- You can cancel a running export.
+
+### Fixed
+- The Strings and Overview tabs and "Export all WAT" no longer block the panel.
+- A session change during an analysis no longer writes old results into the new session.
+- A response that is not an OSV answer is no longer cached as "no vulnerability".
+- A module keeps at most 50 locations for each URL. Database writes use transactions.
+- A new analysis of a failed module keeps its warnings and vulnerability findings.
+- Moving the module folder, the hex search and large function views no longer block the UI.
+- A search has a time limit. A full queue no longer lists other binary data as modules.
+
 ## [0.1.2] - 2026-12-30
 
 ### Changed

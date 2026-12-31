@@ -26,7 +26,7 @@ import org.apache.logging.log4j.Logger;
 
 /**
  * One background thread with a queue that has a memory limit. When the queue is full, the worker
- * keeps the location without the body, so the module shows as not analysed.
+ * keeps the location of a likely module without the body, so the module shows as not analysed.
  */
 public final class CaptureWorker {
 
@@ -71,6 +71,10 @@ public final class CaptureWorker {
             return false;
         }
         boolean accepted = job.body() == null || fits(job);
+        // A full queue must not turn other binary data into module entries.
+        if (!accepted && !Intake.likelyModule(job)) {
+            return false;
+        }
         CaptureJob item = accepted ? job : job.withoutBody();
         if (item.body() != null || queue.size() < MAX_STUBS) {
             add(item);

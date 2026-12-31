@@ -25,6 +25,8 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
@@ -203,6 +205,24 @@ public final class WasmSettings {
 
     public void setOsvCacheDays(int value) {
         put("osv.cacheDays", value);
+    }
+
+    /** Returns the name prefixes that the vulnerability lookup must not send, one on each line. */
+    public synchronized String osvDenyPrefixes() {
+        return values.getProperty("osv.deny", "");
+    }
+
+    public void setOsvDenyPrefixes(String value) {
+        put("osv.deny", value == null ? "" : value);
+    }
+
+    /** Returns the denied prefixes in lower case, without empty lines. */
+    public List<String> osvDenyList() {
+        return osvDenyPrefixes()
+                .lines()
+                .map(line -> line.trim().toLowerCase(Locale.ROOT))
+                .filter(line -> !line.isEmpty())
+                .toList();
     }
 
     public boolean darkTheme() {

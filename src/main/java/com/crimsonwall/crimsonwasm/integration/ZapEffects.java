@@ -62,18 +62,30 @@ public class ZapEffects implements Effects {
         this.events = events;
     }
 
+    /** Runs one effect only while the session of the job is open. */
+    private void step(CaptureJob job, Runnable effect) {
+        WasmCore c = core.get();
+        // The core is null after the unload.
+        if (c != null) {
+            c.ifCurrent(job.generation(), effect);
+        }
+    }
+
     @Override
     public void located(
             ModuleEntry entry, Location location, CaptureJob job, Inventory.Added added) {
         if (added != Inventory.Added.SEEN_AGAIN) {
-            tag(entry, location.historyId());
+            step(job, () -> tag(entry, location.historyId()));
         }
-        events.module(
-                added == Inventory.Added.NEW_MODULE
-                        ? CrimsonWasmEventPublisher.MODULE_ADDED
-                        : CrimsonWasmEventPublisher.MODULE_SEEN,
-                entry,
-                location);
+        step(
+                job,
+                () ->
+                        events.module(
+                                added == Inventory.Added.NEW_MODULE
+                                        ? CrimsonWasmEventPublisher.MODULE_ADDED
+                                        : CrimsonWasmEventPublisher.MODULE_SEEN,
+                                entry,
+                                location));
         // A new analysed module gets its alerts in analysed().
         boolean newLarge =
                 added == Inventory.Added.NEW_MODULE && entry.state() == ModuleState.TOO_LARGE;
@@ -97,17 +109,21 @@ public class ZapEffects implements Effects {
                         .filter(l -> l.url().equals(job.url()))
                         .reduce((a, b) -> b)
                         .orElse(null);
-        events.module(CrimsonWasmEventPublisher.MODULE_ANALYZED, entry, current);
-        for (Finding finding : entry.findings()) {
-            events.finding(entry, current, finding);
-        }
+        step(
+                job,
+                () -> {
+                    events.module(CrimsonWasmEventPublisher.MODULE_ANALYZED, entry, current);
+                    for (Finding finding : entry.findings()) {
+                        events.finding(entry, current, finding);
+                    }
+                });
         Map<String, Location> urls = new LinkedHashMap<>();
         for (Location location : entry.locations()) {
             urls.putIfAbsent(location.url(), location);
-            tag(entry, location.historyId());
+            step(job, () -> tag(entry, location.historyId()));
         }
         urls.values().forEach(location -> raise(entry, location, job));
-        derivedRecord(entry, result, job);
+        step(job, () -> derivedRecord(entry, result, job));
     }
 
     private static void tag(ModuleEntry entry, int historyId) {
@@ -149,27 +165,38 @@ public class ZapEffects implements Effects {
     private void raise(ModuleEntry entry, Location location, CaptureJob job) {
         ExtensionAlert extension =
                 Control.getSingleton().getExtensionLoader().getExtension(ExtensionAlert.class);
-        if (extension == null || !ruleEnabled()) {
+        WasmCore c = core.get();
+        if (c == null || extension == null || !ruleEnabled()) {
             return;
         }
-        List<Alert> alerts = AlertFactory.build(entry, core.get().settings().enabledAlerts());
+        List<Alert> alerts = AlertFactory.build(entry, c.settings().enabledAlerts());
         for (Alert alert : alerts) {
-            try {
-                HistoryReference ref = HistoryMessages.reference(location.historyId());
-                HttpMessage msg;
-                if (ref != null) {
-                    msg = ref.getHttpMessage();
-                } else if (HistoryMessages.isWebUrl(location.url())) {
-                    msg = substitute(entry, location, job);
-                } else {
-                    return;
-                }
-                alert.setMessage(msg);
-                alert.setUri(location.url());
-                extension.alertFound(alert, ref);
-            } catch (Exception e) {
-                LOGGER.warn("Cannot raise alert {} for {}", alert.getAlertRef(), location.url(), e);
+            step(job, () -> raiseOne(extension, alert, entry, location, job));
+        }
+    }
+
+    /** Raises one alert at one location. */
+    private void raiseOne(
+            ExtensionAlert extension,
+            Alert alert,
+            ModuleEntry entry,
+            Location location,
+            CaptureJob job) {
+        try {
+            HistoryReference ref = HistoryMessages.reference(location.historyId());
+            HttpMessage msg;
+            if (ref != null) {
+                msg = ref.getHttpMessage();
+            } else if (HistoryMessages.isWebUrl(location.url())) {
+                msg = substitute(entry, location, job);
+            } else {
+                return;
             }
+            alert.setMessage(msg);
+            alert.setUri(location.url());
+            extension.alertFound(alert, ref);
+        } catch (Exception e) {
+            LOGGER.warn("Cannot raise alert {} for {}", alert.getAlertRef(), location.url(), e);
         }
     }
 

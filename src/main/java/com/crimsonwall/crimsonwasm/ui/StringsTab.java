@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -49,9 +50,12 @@ final class StringsTab extends DetailTab {
     private final JComboBox<String> category = new JComboBox<>();
     private final JLabel count = new JLabel();
     private ModuleView current;
-    private List<WasmString> shown = List.of();
+    private List<Shown> shown = List.of();
     private int version;
     private boolean updating;
+
+    /** One row: the string and the text to show. The background thread makes the text. */
+    record Shown(WasmString string, String value) {}
 
     StringsTab(WasmPanel owner) {
         super(owner);
@@ -69,6 +73,10 @@ final class StringsTab extends DetailTab {
         add(bar, BorderLayout.NORTH);
         filter.addActionListener(e -> apply());
         regex.addActionListener(e -> apply());
+        // Section names come from the module. They must show as text, never as HTML.
+        DefaultListCellRenderer plain = new DefaultListCellRenderer();
+        plain.putClientProperty("html.disable", Boolean.TRUE);
+        section.setRenderer(plain);
         section.addActionListener(e -> apply());
         category.addActionListener(e -> apply());
 
@@ -81,7 +89,7 @@ final class StringsTab extends DetailTab {
         Ui.onDoubleClick(
                 table,
                 row -> {
-                    WasmString s = shown.get(row);
+                    WasmString s = shown.get(row).string();
                     int length =
                             "utf16le".equalsIgnoreCase(s.encoding())
                                     ? 2 * s.value().length()
@@ -138,7 +146,7 @@ final class StringsTab extends DetailTab {
         count.setText(Msg.get("loading"));
         owner.background(
                 () -> {
-                    List<WasmString> result = filter(view, text, pattern, sectionName, categoryName);
+                    List<Shown> result = filter(view, text, pattern, sectionName, categoryName);
                     SwingUtilities.invokeLater(
                             () -> {
                                 if (job == version) {
@@ -148,20 +156,25 @@ final class StringsTab extends DetailTab {
                 });
     }
 
-    static List<WasmString> filter(
+    static List<Shown> filter(
             ModuleView view, String text, Pattern pattern, String section, String category) {
         String lower = text.toLowerCase(java.util.Locale.ROOT);
-        List<WasmString> result = new ArrayList<>();
+        List<Shown> result = new ArrayList<>();
         long end = System.currentTimeMillis() + 20_000;
         for (WasmString s : view.result().strings()) {
+            // Check here, because a string with no match skips the rest of the loop.
+            if (System.currentTimeMillis() > end) {
+                break;
+            }
             if (section != null && !section.equals(s.section())) {
                 continue;
             }
             // Filter on the shown value, so the filter does not leak a masked secret.
-            String value = view.reveal() ? s.value() : view.masker().mask(s);
+            String masked = view.masker().mask(s);
+            String value = view.reveal() ? s.value() : masked;
             if (category != null) {
                 if ("SECRET".equals(category)) {
-                    if (view.masker().mask(s).equals(s.value())) {
+                    if (masked.equals(s.value())) {
                         continue;
                     }
                 } else if (!StringCategory.valueOf(category).matches(s.value())) {
@@ -180,26 +193,23 @@ final class StringsTab extends DetailTab {
                     && !value.toLowerCase(java.util.Locale.ROOT).contains(lower)) {
                 continue;
             }
-            result.add(s);
-            if (System.currentTimeMillis() > end) {
-                break;
-            }
+            result.add(new Shown(s, value));
         }
         return result;
     }
 
-    private void display(ModuleView view, List<WasmString> result) {
+    private void display(ModuleView view, List<Shown> result) {
         shown = result;
         count.setText(Msg.get("strings.count", result.size(), view.result().strings().size()));
         model.set(
                 result.size(),
                 (r, c) -> {
-                    WasmString s = result.get(r);
+                    WasmString s = result.get(r).string();
                     return switch (c) {
                         case 0 -> String.format("0x%08x", s.offset());
                         case 1 -> s.section();
                         case 2 -> s.encoding();
-                        default -> view.reveal() ? s.value() : view.masker().mask(s);
+                        default -> result.get(r).value();
                     };
                 });
     }

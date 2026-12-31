@@ -18,33 +18,64 @@
 package com.crimsonwall.crimsonwasm.osv;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
+import java.nio.charset.StandardCharsets;
+import org.apache.commons.httpclient.URI;
+import org.parosproxy.paros.network.HttpMessage;
+import org.parosproxy.paros.network.HttpRequestHeader;
+import org.parosproxy.paros.network.HttpSender;
+import org.zaproxy.zap.network.HttpRequestConfig;
 
 /**
- * The default transport. It uses the JDK HTTP client over HTTPS. It does not follow redirects and
- * it does not use ZAP upstream proxy settings. It only talks to api.osv.dev.
+ * The default transport. It sends with the ZAP HTTP sender, so the ZAP proxy and SOCKS options
+ * apply. It does not follow redirects. It only talks to api.osv.dev.
  */
 public final class HttpOsvTransport implements OsvTransport {
 
-    private final HttpClient client;
-    private final Duration requestTimeout;
+    /** The largest response that the transport accepts. */
+    private static final int MAX_RESPONSE = 16 * 1024 * 1024;
+
+    /** Sends one message and puts the response into it. Tests supply their own. */
+    interface Sender {
+        void send(HttpMessage message) throws IOException;
+    }
+
+    private final Sender sender;
 
     /**
      * Creates the transport.
      *
      * @param timeoutMillis the time limit for one request
      */
-    public HttpOsvTransport(long timeoutMillis) {
-        this.requestTimeout = Duration.ofMillis(Math.max(1000, timeoutMillis));
-        this.client =
-                HttpClient.newBuilder()
-                        .connectTimeout(requestTimeout)
-                        .followRedirects(HttpClient.Redirect.NEVER)
-                        .build();
+    public HttpOsvTransport(int timeoutMillis) {
+        this(zapSender(Math.max(1000, timeoutMillis)));
+    }
+
+    HttpOsvTransport(Sender sender) {
+        this.sender = sender;
+    }
+
+    /** Makes the ZAP sender at the first request, when ZAP is ready. */
+    private static Sender zapSender(int timeoutMillis) {
+        return new Sender() {
+            private HttpSender http;
+
+            @Override
+            public synchronized void send(HttpMessage message) throws IOException {
+                if (http == null) {
+                    http = new HttpSender(HttpSender.MANUAL_REQUEST_INITIATOR);
+                    // Do not add the cookies or the state of the target to this request.
+                    http.setUseGlobalState(false);
+                    http.setUseCookies(false);
+                }
+                http.sendAndReceive(
+                        message,
+                        HttpRequestConfig.builder()
+                                .setFollowRedirects(false)
+                                .setNotifyListeners(false)
+                                .setSoTimeout(timeoutMillis)
+                                .build());
+            }
+        };
     }
 
     @Override
@@ -52,23 +83,25 @@ public final class HttpOsvTransport implements OsvTransport {
         if (!url.startsWith("https://api.osv.dev/")) {
             throw new IOException("only api.osv.dev is allowed");
         }
-        HttpRequest request =
-                HttpRequest.newBuilder(URI.create(url))
-                        .timeout(requestTimeout)
-                        .header("Content-Type", "application/json")
-                        .header("Accept", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(body))
-                        .build();
+        HttpMessage message = new HttpMessage(new URI(url, true));
+        HttpRequestHeader header = message.getRequestHeader();
+        header.setMethod(HttpRequestHeader.POST);
+        header.setHeader("Content-Type", "application/json");
+        header.setHeader("Accept", "application/json");
+        message.getRequestBody().setBody(body.getBytes(StandardCharsets.UTF_8));
+        header.setContentLength(message.getRequestBody().length());
         try {
-            HttpResponse<String> response =
-                    client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() / 100 != 2) {
-                throw new IOException("OSV returned HTTP " + response.statusCode());
-            }
-            return response.body();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted");
+            sender.send(message);
+        } catch (RuntimeException e) {
+            throw new IOException("cannot send the request: " + e.getMessage(), e);
         }
+        int status = message.getResponseHeader().getStatusCode();
+        if (status / 100 != 2) {
+            throw new IOException("OSV returned HTTP " + status);
+        }
+        if (message.getResponseBody().length() > MAX_RESPONSE) {
+            throw new IOException("the OSV response is too large");
+        }
+        return new String(message.getResponseBody().getContent(), StandardCharsets.UTF_8);
     }
 }

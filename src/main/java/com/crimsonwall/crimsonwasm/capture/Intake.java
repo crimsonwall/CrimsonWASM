@@ -151,47 +151,73 @@ public final class Intake {
     /** The result of {@link #decode}. Data is null when the body is damaged or too large. */
     public record Decoded(byte[] data, boolean tooLarge) {}
 
+    /** The largest number of encoding layers that the decoder accepts. */
+    private static final int MAX_LAYERS = 4;
+
     /**
-     * Removes the content encoding on the worker thread. It stops at the size limit, so a
-     * compression bomb cannot use all memory.
+     * Removes the content encoding on the worker thread. Each layer is a stream with the size limit,
+     * so a compression bomb cannot use all memory. It does not decode other encodings.
      */
     public static Decoded decode(CaptureJob job, long limit) {
-        byte[] raw = job.body();
+        byte[] data = job.body();
         List<HttpEncoding> encodings = job.encodings();
         if (encodings.isEmpty()) {
-            return new Decoded(raw, raw.length > limit);
+            return new Decoded(data, data.length > limit);
         }
-        HttpEncoding first = encodings.get(0);
-        boolean gzip = first instanceof HttpEncodingGzip;
-        if (encodings.size() == 1 && (gzip || first instanceof HttpEncodingDeflate)) {
-            for (boolean noWrap : new boolean[] {false, true}) {
-                try (InputStream in = stream(raw, gzip, noWrap)) {
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    byte[] buffer = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buffer)) >= 0) {
-                        out.write(buffer, 0, n);
-                        if (out.size() > limit) {
-                            return new Decoded(Arrays.copyOf(out.toByteArray(), PEEK), true);
-                        }
-                    }
-                    return new Decoded(out.toByteArray(), false);
-                } catch (IOException e) {
-                    if (gzip) {
-                        break;
+        if (encodings.size() > MAX_LAYERS) {
+            return new Decoded(null, false);
+        }
+        for (int layer = 0; layer < encodings.size(); layer++) {
+            HttpEncoding encoding = encodings.get(layer);
+            boolean gzip = encoding instanceof HttpEncodingGzip;
+            // No decoder with a limit exists for other encodings.
+            if (!gzip && !(encoding instanceof HttpEncodingDeflate)) {
+                return new Decoded(null, false);
+            }
+            Decoded decoded = inflate(data, gzip, limit);
+            if (decoded.data() == null) {
+                return decoded;
+            }
+            if (decoded.tooLarge()) {
+                // Only the last layer shows the magic bytes of the module.
+                return layer == encodings.size() - 1 ? decoded : new Decoded(null, false);
+            }
+            data = decoded.data();
+        }
+        return new Decoded(data, false);
+    }
+
+    /** Decodes one gzip or deflate layer. A layer over the limit returns its first bytes only. */
+    private static Decoded inflate(byte[] raw, boolean gzip, long limit) {
+        for (boolean noWrap : new boolean[] {false, true}) {
+            try (InputStream in = stream(raw, gzip, noWrap)) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buffer)) >= 0) {
+                    out.write(buffer, 0, n);
+                    if (out.size() > limit) {
+                        return new Decoded(Arrays.copyOf(out.toByteArray(), PEEK), true);
                     }
                 }
+                return new Decoded(out.toByteArray(), false);
+            } catch (IOException e) {
+                if (gzip) {
+                    break;
+                }
             }
-            return new Decoded(null, false);
         }
-        HttpResponseBody body = new HttpResponseBody();
-        body.setBody(raw);
-        body.setContentEncodings(encodings);
-        byte[] data = body.getContent();
-        if (body.hasContentEncodingErrors()) {
-            return new Decoded(null, false);
-        }
-        return new Decoded(data, data.length > limit);
+        return new Decoded(null, false);
+    }
+
+    /**
+     * Tells if a job without a queue place is worth a "not analysed" entry. A wrong entry hides
+     * nothing, but other binary data must not fill the inventory.
+     */
+    static boolean likelyModule(CaptureJob job) {
+        return hasModuleName(job.url())
+                || job.contentType().toLowerCase(Locale.ROOT).startsWith("application/wasm")
+                || job.body() != null && isWasmOrMz(job.body());
     }
 
     private static CaptureJob job(

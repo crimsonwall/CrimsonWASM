@@ -21,6 +21,8 @@ import com.crimsonwall.crimsonwasm.Msg;
 import com.crimsonwall.crimsonwasm.model.AnalysisResult;
 import com.crimsonwall.crimsonwasm.model.CustomSection;
 import com.crimsonwall.crimsonwasm.model.VersionInfo;
+import com.crimsonwall.crimsonwasm.model.WasmString;
+import com.crimsonwall.crimsonwasm.store.Masker;
 import com.crimsonwall.crimsonwasm.store.ModuleEntry;
 import java.awt.BorderLayout;
 import java.util.HashSet;
@@ -32,6 +34,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 
 /** Metadata, toolchain, versions, warnings, a comparison and the user notes. */
 @SuppressWarnings("serial")
@@ -40,6 +43,7 @@ final class OverviewTab extends DetailTab {
     private final JTextArea text = new JTextArea();
     private final JTextField notes = new JTextField();
     private String id;
+    private int version;
 
     OverviewTab(WasmPanel owner) {
         super(owner);
@@ -65,8 +69,24 @@ final class OverviewTab extends DetailTab {
     void show(ModuleView view) {
         id = view == null ? null : view.entry().id();
         notes.setText(view == null ? "" : view.entry().notes());
-        text.setText(view == null ? "" : describe(view));
-        text.setCaretPosition(0);
+        int job = ++version;
+        if (view == null) {
+            text.setText("");
+            return;
+        }
+        // The comparison masks many strings, so it runs in the background.
+        text.setText(Msg.get("loading"));
+        owner.background(
+                () -> {
+                    String description = describe(view);
+                    SwingUtilities.invokeLater(
+                            () -> {
+                                if (job == version) {
+                                    text.setText(description);
+                                    text.setCaretPosition(0);
+                                }
+                            });
+                });
     }
 
     private static void line(StringBuilder sb, String key, Object value) {
@@ -145,9 +165,20 @@ final class OverviewTab extends DetailTab {
             difference(sb, "sections", p.sections(), r.sections(), s -> s.name() + " " + s.size());
             difference(sb, "imports", p.imports(), r.imports(), i -> i.module() + "." + i.name());
             difference(sb, "exports", p.exports(), r.exports(), x -> x.name());
-            difference(sb, "strings", p.strings(), r.strings(), s -> view.shown(s.value()));
+            // Each module has its own findings, so each has its own masker.
+            difference(
+                    sb,
+                    "strings",
+                    p.strings().stream().map(s -> shown(view, view.previousMasker(), s)).toList(),
+                    r.strings().stream().map(s -> shown(view, view.masker(), s)).toList(),
+                    value -> value);
         }
         return sb.toString();
+    }
+
+    /** Returns the text of one string, masked unless the user asked to see secrets. */
+    private static String shown(ModuleView view, Masker masker, WasmString string) {
+        return view.reveal() ? string.value() : masker.mask(string);
     }
 
     private static <T> void difference(

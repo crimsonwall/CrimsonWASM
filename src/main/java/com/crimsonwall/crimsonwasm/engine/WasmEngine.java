@@ -36,6 +36,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.IntFunction;
 
 /**
  * The analysis engine. It has no ZAP code, so it is testable on its own. The methods never throw
@@ -126,10 +127,24 @@ public final class WasmEngine {
      * @return the analysis result, never null
      */
     public AnalysisResult analyze(byte[] data, AnalysisOptions options) {
+        return analyze(data, options, secretRules, List.of());
+    }
+
+    /**
+     * Analyses one module with the current rules of the user. Never throws for bad input.
+     *
+     * @param data the module bytes
+     * @param options the analysis settings
+     * @param rules the built-in secret rules, with the user choice of enabled rules
+     * @param maskOnly the user rules, which only hide text in the evidence
+     * @return the analysis result, never null
+     */
+    public AnalysisResult analyze(
+            byte[] data, AnalysisOptions options, List<Rule> rules, List<Rule> maskOnly) {
         byte[] safe = data == null ? new byte[0] : data;
         AnalysisOptions settings = options == null ? AnalysisOptions.defaults() : options;
         String sha256 = sha256(safe);
-        Analyzer analyzer = new Analyzer(safe, settings, secretRules);
+        Analyzer analyzer = new Analyzer(safe, settings, rules, maskOnly);
         ModuleKind kind =
                 looksLikeWasm(safe)
                         ? ModuleKind.WASM
@@ -163,21 +178,41 @@ public final class WasmEngine {
      * @return the WAT text
      */
     public String functionWat(byte[] data, int functionIndex) {
+        return functionPrinter(data).apply(functionIndex);
+    }
+
+    /**
+     * Parses a module one time and returns a printer for its functions. Use this to print many
+     * functions. Each call of the printer has its own time budget.
+     *
+     * @param data the module bytes
+     * @return a function from a function index to its WAT text
+     */
+    public IntFunction<String> functionPrinter(byte[] data) {
         if (!looksLikeWasm(data)) {
-            return ";; not a WebAssembly module\n";
+            return index -> ";; not a WebAssembly module\n";
         }
+        WasmModule module;
+        String note;
         try {
-            Deadline deadline = defaultDeadline();
-            WasmModule module = WasmParser.parse(data, deadline);
-            String note =
+            module = WasmParser.parse(data, defaultDeadline());
+            note =
                     WebcilImage.isWebcil(data, module)
                             ? ";; This is a .NET Webcil wrapper. The .NET code is in the data.\n"
                             : "";
-            return note
-                    + new WatPrinter(data, module, deadline, MAX_WAT_CHARS).function(functionIndex);
         } catch (RuntimeException | StackOverflowError e) {
-            return ";; cannot show this function: " + e.getClass().getSimpleName() + "\n";
+            String failed = ";; cannot show this function: " + e.getClass().getSimpleName() + "\n";
+            return index -> failed;
         }
+        return index -> {
+            try {
+                WatPrinter printer =
+                        new WatPrinter(data, module, defaultDeadline(), MAX_WAT_CHARS);
+                return note + printer.function(index);
+            } catch (RuntimeException | StackOverflowError e) {
+                return ";; cannot show this function: " + e.getClass().getSimpleName() + "\n";
+            }
+        };
     }
 
     /**

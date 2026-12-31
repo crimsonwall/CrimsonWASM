@@ -33,4 +33,15 @@ public interface InventoryStore {
 
     /** Deletes all entries. */
     void deleteAll();
+
+    /**
+     * Saves one sighting of a known module. The default saves the full entry.
+     *
+     * @param entry the module
+     * @param location the new or changed location
+     * @param added true when the location is new
+     */
+    default void saveSighting(ModuleEntry entry, Location location, boolean added) {
+        save(entry);
+    }
 }

@@ -28,6 +28,7 @@ import com.crimsonwall.crimsonwasm.store.SecretRules;
 import java.awt.BorderLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -54,6 +55,8 @@ import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import org.parosproxy.paros.view.AbstractParamPanel;
 
@@ -87,6 +90,8 @@ public class OptionsWasmPanel extends AbstractParamPanel {
             };
     private final JTable ruleTable = new JTable(rules);
     private final JTextArea disabled = new JTextArea(4, 30);
+    private final JTextArea enabled = new JTextArea(4, 30);
+    private final JTextArea osvDeny = new JTextArea(4, 36);
 
     public OptionsWasmPanel(ExtensionCrimsonWasm extension) {
         this.extension = extension;
@@ -134,7 +139,8 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         row(panel, y++, null, masking);
         row(panel, y++, null, dark);
         row(panel, y++, null, osv);
-        row(panel, y, "options.osvcache", osvCache);
+        row(panel, y++, "options.osvcache", osvCache);
+        row(panel, y, "options.osvDeny", new JScrollPane(osvDeny));
         return panel;
     }
 
@@ -154,6 +160,10 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         ruleTable.getColumnModel().getColumn(2).setCellEditor(new DefaultCellEditor(severity));
         ruleTable.getColumnModel().getColumn(3).setPreferredWidth(300);
         ruleTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        // An imported rule file can come from another person. Show its text, never HTML.
+        DefaultTableCellRenderer plain = new DefaultTableCellRenderer();
+        plain.putClientProperty("html.disable", Boolean.TRUE);
+        ruleTable.setDefaultRenderer(String.class, plain);
 
         JPanel buttons = new JPanel();
         buttons.add(
@@ -173,14 +183,35 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         buttons.add(Ui.button("options.import", e -> importRules()));
 
         JPanel bottom = new JPanel(new BorderLayout());
-        bottom.add(new JLabel(Msg.get("options.disabled")), BorderLayout.NORTH);
-        bottom.add(new JScrollPane(disabled), BorderLayout.CENTER);
+        JPanel lists = new JPanel(new GridLayout(1, 2, 4, 0));
+        lists.add(titled("options.disabled", disabled));
+        lists.add(titled("options.enabled", enabled));
+        bottom.add(lists, BorderLayout.CENTER);
         bottom.add(buttons, BorderLayout.SOUTH);
 
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(new JScrollPane(ruleTable), BorderLayout.CENTER);
         panel.add(bottom, BorderLayout.SOUTH);
         return panel;
+    }
+
+    /** Puts a label above a text area. */
+    private static JPanel titled(String key, JTextArea area) {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.add(new JLabel(Msg.get(key)), BorderLayout.NORTH);
+        panel.add(new JScrollPane(area), BorderLayout.CENTER);
+        return panel;
+    }
+
+    /** Reads the ids of a text area, one on each line. */
+    private static Set<String> lines(JTextArea area) {
+        Set<String> result = new LinkedHashSet<>();
+        area.getText()
+                .lines()
+                .map(String::trim)
+                .filter(l -> !l.isEmpty())
+                .forEach(result::add);
+        return result;
     }
 
     private void importRules() {
@@ -246,6 +277,8 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         rules.setRowCount(0);
         core.rules().rules().forEach(this::addRow);
         disabled.setText(String.join("\n", core.rules().disabledBuiltIn()));
+        enabled.setText(String.join("\n", core.rules().enabledBuiltIn()));
+        osvDeny.setText(s.osvDenyPrefixes());
     }
 
     private List<SecretRules.Rule> ruleRows() {
@@ -296,12 +329,11 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         s.setDarkTheme(dark.isSelected());
         s.setOsvEnabled(osv.isSelected());
         s.setOsvCacheDays((Integer) osvCache.getValue());
+        s.setOsvDenyPrefixes(osvDeny.getText());
         alerts.forEach((type, box) -> s.setAlertEnabled(type, box.isSelected()));
         s.save();
         core.fileStore().setLimit(s.storeLimitBytes());
-        Set<String> off = new LinkedHashSet<>();
-        disabled.getText().lines().map(String::trim).filter(l -> !l.isEmpty()).forEach(off::add);
-        core.rules().set(ruleRows(), off);
+        core.rules().set(ruleRows(), lines(disabled), lines(enabled));
         extension.optionsSaved();
 
         Path target = Path.of(folder.getText().trim());
@@ -313,7 +345,26 @@ public class OptionsWasmPanel extends AbstractParamPanel {
                                     "CrimsonWasm",
                                     JOptionPane.YES_NO_OPTION)
                             == JOptionPane.YES_OPTION;
-            core.setModuleFolder(target, move);
+            changeFolder(core, target, move);
         }
+    }
+
+    /** Moves the files in the background. A large store takes a long time to read and check. */
+    private static void changeFolder(WasmCore core, Path target, boolean move) {
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                core.setModuleFolder(target, move);
+                            } catch (IOException e) {
+                                SwingUtilities.invokeLater(
+                                        () ->
+                                                JOptionPane.showMessageDialog(
+                                                        null, e.getMessage()));
+                            }
+                        },
+                        "ZAP-CrimsonWasm-move");
+        thread.setDaemon(true);
+        thread.start();
     }
 }

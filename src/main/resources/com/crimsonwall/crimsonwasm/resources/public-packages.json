@@ -1,0 +1,5 @@
+{
+  "npm": ["axios", "bootstrap", "core-js", "crypto-js", "d3", "dayjs", "dompurify", "express", "handlebars", "immutable", "jquery", "js-yaml", "jsonwebtoken", "lodash", "lodash-es", "marked", "moment", "next", "node-forge", "pako", "preact", "protobufjs", "react", "react-dom", "redux", "rxjs", "semver", "socket.io", "three", "tslib", "uuid", "vite", "vue", "webpack", "ws", "zone.js"],
+  "npmScopes": ["@angular/", "@babel/", "@emotion/", "@mui/", "@noble/", "@popperjs/", "@reduxjs/", "@tensorflow/", "@types/", "@vue/"],
+  "go": ["cloud.google.com/go", "go.etcd.io/", "go.opentelemetry.io/", "go.uber.org/", "golang.org/x/", "google.golang.org/", "gopkg.in/", "k8s.io/", "sigs.k8s.io/", "github.com/aws/", "github.com/davecgh/", "github.com/gin-gonic/", "github.com/go-chi/", "github.com/golang/", "github.com/google/", "github.com/gorilla/", "github.com/json-iterator/", "github.com/klauspost/", "github.com/labstack/", "github.com/mattn/", "github.com/pkg/", "github.com/prometheus/", "github.com/sirupsen/", "github.com/spf13/", "github.com/stretchr/"]
+}

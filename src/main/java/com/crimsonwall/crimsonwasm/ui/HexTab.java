@@ -25,6 +25,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 
 /** The hex view with go to offset, find and copy. */
 @SuppressWarnings("serial")
@@ -36,6 +37,7 @@ final class HexTab extends DetailTab {
     private final JTextField offset = new JTextField(10);
     private final JTextField find = new JTextField(20);
     private final JLabel message = new JLabel();
+    private int search;
 
     HexTab(WasmPanel owner) {
         super(owner);
@@ -64,11 +66,27 @@ final class HexTab extends DetailTab {
     private void findNext() {
         byte[] needle = HexSupport.needle(find.getText());
         int from = view.selectionStart() < 0 ? 0 : view.selectionStart() + 1;
-        int at = HexSupport.find(view.data(), needle, from);
-        message.setText(at < 0 ? Msg.get("hex.notfound") : String.format("0x%08x", at));
-        if (at >= 0) {
-            view.show(at, needle.length);
-        }
+        byte[] data = view.data();
+        int job = ++search;
+        message.setText(Msg.get("loading"));
+        // A large module with a repeated pattern is slow to search.
+        owner.background(
+                () -> {
+                    int at = HexSupport.find(data, needle, from);
+                    SwingUtilities.invokeLater(
+                            () -> {
+                                if (job != search) {
+                                    return;
+                                }
+                                message.setText(
+                                        at < 0
+                                                ? Msg.get("hex.notfound")
+                                                : String.format("0x%08x", at));
+                                if (at >= 0) {
+                                    view.show(at, needle.length);
+                                }
+                            });
+                });
     }
 
     private void copy(int format) {
@@ -96,6 +114,8 @@ final class HexTab extends DetailTab {
 
     @Override
     void show(ModuleView module) {
+        // A running search belongs to the old module.
+        search++;
         message.setText("");
         view.setData(
                 module == null ? null : module.data(),

@@ -56,6 +56,8 @@ public final class SecretRules {
     private final Path file;
     private final List<Rule> rules = new ArrayList<>();
     private final Set<String> disabled = new LinkedHashSet<>();
+    /** The ids of built-in rules that are off by default and that the user turned on. */
+    private final Set<String> enabled = new LinkedHashSet<>();
 
     public SecretRules(Path home) {
         this.file = home.resolve("rules.xml");
@@ -68,6 +70,63 @@ public final class SecretRules {
 
     public synchronized Set<String> disabledBuiltIn() {
         return new LinkedHashSet<>(disabled);
+    }
+
+    /** Returns the ids of the built-in rules that the user turned on. */
+    public synchronized Set<String> enabledBuiltIn() {
+        return new LinkedHashSet<>(enabled);
+    }
+
+    /** Replaces the rules, including the list of built-in rules to turn on, and saves them. */
+    public synchronized void set(
+            List<Rule> newRules, Set<String> newDisabled, Set<String> newEnabled) {
+        enabled.clear();
+        enabled.addAll(newEnabled);
+        set(newRules, newDisabled);
+    }
+
+    /** Returns the built-in secret rules. A rule that the user turned on is enabled. */
+    public List<com.crimsonwall.crimsonwasm.analysis.Rule> builtInRules() {
+        Set<String> on = enabledBuiltIn();
+        return com.crimsonwall.crimsonwasm.analysis.Rule.defaultSecretRules().stream()
+                .map(r -> !r.enabled() && on.contains(r.id()) ? r.on() : r)
+                .toList();
+    }
+
+    /** Returns the enabled user rules in the form that the text scanner uses. */
+    public List<com.crimsonwall.crimsonwasm.analysis.Rule> userRules() {
+        List<com.crimsonwall.crimsonwasm.analysis.Rule> result = new ArrayList<>();
+        for (Rule rule : rules()) {
+            if (!rule.enabled()) {
+                continue;
+            }
+            try {
+                result.add(
+                        new com.crimsonwall.crimsonwasm.analysis.Rule(
+                                "user:" + rule.name(),
+                                rule.name(),
+                                FindingCategory.SECRET,
+                                rule.severity(),
+                                Pattern.compile(rule.regex()),
+                                List.of(),
+                                0,
+                                true,
+                                0,
+                                true));
+            } catch (PatternSyntaxException e) {
+                LOGGER.warn("Secret rule {} is not valid: {}", rule.name(), e.getMessage());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the rules that hide text. A built-in rule that the user turned off still hides text.
+     */
+    public List<com.crimsonwall.crimsonwasm.analysis.Rule> maskRules() {
+        List<com.crimsonwall.crimsonwasm.analysis.Rule> result = new ArrayList<>(builtInRules());
+        result.addAll(userRules());
+        return result;
     }
 
     /** Replaces all rules and saves them. */
@@ -208,6 +267,11 @@ public final class SecretRules {
                 disabled.add(id.trim());
             }
         }
+        for (String id : p.getProperty("enabled", "").split("\n")) {
+            if (!id.isBlank()) {
+                enabled.add(id.trim());
+            }
+        }
     }
 
     private void save() {
@@ -220,6 +284,7 @@ public final class SecretRules {
             p.setProperty("rule." + i + ".enabled", String.valueOf(r.enabled()));
         }
         p.setProperty("disabled", String.join("\n", disabled));
+        p.setProperty("enabled", String.join("\n", enabled));
         try {
             Files.createDirectories(file.getParent());
             try (OutputStream out = Files.newOutputStream(file)) {

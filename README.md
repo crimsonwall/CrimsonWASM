@@ -23,12 +23,17 @@ module and where it was seen. The decoded content is available to other add-ons 
 - **Metadata**: size, SHA-256, sections, imports, exports, memory and table limits, custom
   sections and the toolchain.
 - **Strings and secrets**: extracts ASCII, UTF-8 and UTF-16 strings; scans them with built-in and
-  user secret rules; masks the evidence.
+  user secret rules; masks the evidence. Some built-in rules are off by default. Turn them on in
+  the options. A built-in rule that you turn off gives no finding, but it still masks text.
 - **Versions**: reads the `producers` section, Cargo paths, Go build information and known library
   signatures.
-- **Known vulnerabilities**: checks Rust, Go, npm and NuGet component versions against
-  [OSV](https://osv.dev). This sends component names and versions to `api.osv.dev`. It is off by
-  default. Turn it on in **Tools > Options > CrimsonWasm**. Answers are cached.
+- **Known vulnerabilities**: checks Rust, Go and npm component versions against
+  [OSV](https://osv.dev). It is off by default. Turn it on in **Tools > Options > CrimsonWasm**.
+  It sends package names and versions to `api.osv.dev`, through the ZAP network options. It sends
+  only packages that are known to be public: crates from the crates.io registry, npm packages from
+  a public list or a public CDN path, and Go modules with a public prefix. You can add a deny list
+  of name prefixes. It does not check .NET assemblies, because an assembly version is not a
+  package version. Answers are cached.
 - **Debug data**: reports the `name` section, DWARF sections, source map and debug-file links,
   build paths, user names in paths and internal hosts.
 - **WAT view**: decodes one function at a time to WebAssembly text.

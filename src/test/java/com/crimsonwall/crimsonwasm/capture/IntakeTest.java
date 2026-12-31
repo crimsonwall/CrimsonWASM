@@ -17,6 +17,10 @@
  */
 package com.crimsonwall.crimsonwasm.capture;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import java.util.List;
+import org.zaproxy.zap.network.HttpEncodingGzip;
+import org.zaproxy.zap.network.HttpEncoding;
 import static com.crimsonwall.crimsonwasm.Fixtures.gzip;
 import static com.crimsonwall.crimsonwasm.Fixtures.message;
 import static com.crimsonwall.crimsonwasm.Fixtures.wasm;
@@ -89,5 +93,47 @@ class IntakeTest {
                         "test",
                         u -> true));
         assertEquals(304, probe(message(URL, 304, new byte[0])).status());
+    }
+
+    private static CaptureJob encoded(byte[] body, HttpEncoding... encodings) {
+        return new CaptureJob(
+                body, List.of(encodings), URL, "GET", 200, "", "", 1, "test", "", "", 0, 0);
+    }
+
+    @Test
+    void stopsStackedEncodingsAtTheSizeLimit() {
+        byte[] data = wasm("a".repeat(100_000));
+        HttpEncoding gzip = HttpEncodingGzip.getSingleton();
+        CaptureJob job = encoded(gzip(gzip(data)), gzip, gzip);
+        assertArrayEquals(data, Intake.decode(job, 1_000_000).data());
+        assertTrue(Intake.decode(job, 1_000).tooLarge());
+    }
+
+    @Test
+    void doesNotDecodeAnEncodingWithoutALimit() {
+        HttpEncoding unknown =
+                new HttpEncoding() {
+                    @Override
+                    public byte[] encode(byte[] content) {
+                        return content;
+                    }
+
+                    @Override
+                    public byte[] decode(byte[] content) {
+                        throw new AssertionError("CW: the decoder has no limit");
+                    }
+                };
+        assertNull(Intake.decode(encoded(wasm("crimson"), unknown), 1_000).data());
+    }
+
+    @Test
+    void aFullQueueKeepsLikelyModulesOnly() {
+        CaptureJob other = encoded(new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+        assertTrue(Intake.likelyModule(other));
+        CaptureJob binary =
+                new CaptureJob(
+                        other.body(), List.of(), "https://crimsonwall.com/crimson.bin", "GET", 200,
+                        "application/octet-stream", "", 1, "test", "", "", 0, 0);
+        assertFalse(Intake.likelyModule(binary));
     }
 }

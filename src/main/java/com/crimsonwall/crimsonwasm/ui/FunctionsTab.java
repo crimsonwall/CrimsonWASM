@@ -47,6 +47,11 @@ import javax.swing.text.StyledDocument;
 final class FunctionsTab extends DetailTab {
 
     private static final int MAX_COLOURED = 200_000;
+    /** The largest text in the view. A larger text blocks the Swing thread. */
+    static final int MAX_SHOWN = 500_000;
+
+    /** The longest line in the view. */
+    private static final int MAX_LINE = 2_000;
 
     private static final Pattern TOKEN =
             Pattern.compile(
@@ -166,7 +171,11 @@ final class FunctionsTab extends DetailTab {
         owner.background(
                 () -> {
                     String result =
-                            view.shown(owner.core().engine().functionWat(view.data(), index));
+                            forDisplay(
+                                    view.shown(
+                                            owner.core()
+                                                    .engine()
+                                                    .functionWat(view.data(), index)));
                     SwingUtilities.invokeLater(
                             () -> {
                                 if (job == version) {
@@ -174,6 +183,27 @@ final class FunctionsTab extends DetailTab {
                                 }
                             });
                 });
+    }
+
+    /** Cuts long lines and a long text. The export holds the full text. */
+    static String forDisplay(String wat) {
+        StringBuilder sb = new StringBuilder(Math.min(wat.length(), MAX_SHOWN) + 100);
+        int start = 0;
+        while (start < wat.length() && sb.length() < MAX_SHOWN) {
+            int newline = wat.indexOf('\n', start);
+            int end = newline < 0 ? wat.length() : newline;
+            int shown = Math.min(end - start, Math.min(MAX_LINE, MAX_SHOWN - sb.length()));
+            sb.append(wat, start, start + shown);
+            if (shown < end - start) {
+                sb.append(" ...");
+            }
+            sb.append('\n');
+            start = end + 1;
+        }
+        if (start < wat.length()) {
+            sb.append(";; The view is not complete. Use Export WAT for the full text.\n");
+        }
+        return sb.toString();
     }
 
     private void setText(String value) {

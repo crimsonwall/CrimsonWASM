@@ -18,8 +18,10 @@
 package com.crimsonwall.crimsonwasm.osv;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.crimsonwall.crimsonwasm.analysis.VersionDetector;
 import com.crimsonwall.crimsonwasm.model.AnalysisResult;
 import com.crimsonwall.crimsonwasm.model.DotNetInfo;
 import com.crimsonwall.crimsonwasm.model.Finding;
@@ -27,6 +29,7 @@ import com.crimsonwall.crimsonwasm.model.FindingCategory;
 import com.crimsonwall.crimsonwasm.model.Limits;
 import com.crimsonwall.crimsonwasm.model.ModuleKind;
 import com.crimsonwall.crimsonwasm.model.VersionInfo;
+import com.crimsonwall.crimsonwasm.parser.Deadline;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,19 +76,65 @@ class OsvClientTest {
         assertTrue(components.stream().allMatch(c -> c.ecosystem().equals("crates.io")));
     }
 
+    /** An assembly version is not a package version. It must not leave ZAP. */
     @Test
-    void mapsDotNetReferencesToNuGet() {
+    void doesNotSendDotNetAssemblyNames() {
         AnalysisResult net =
                 new AnalysisResult(
                         "CW-sha", 10, ModuleKind.DOTNET_PE, 0, false, List.of(), List.of(),
                         List.of(), List.of(), 0, new Limits(0, -1), new Limits(0, -1), -1,
                         List.of(), ".NET", "", List.of(), List.of(), List.of(),
                         new DotNetInfo(
-                                true, -1, "crimson-app", "1.0.0", "", ".NET 8",
-                                List.of("System.Text.Json 8.0.0"), List.of()));
-        List<Component> components = OsvEcosystem.components(net);
-        assertTrue(components.stream().anyMatch(c -> c.name().equals("System.Text.Json")
-                && c.ecosystem().equals("NuGet") && c.version().equals("8.0.0")));
+                                true, -1, "crimson-app", "1.0.0.0", "", ".NET 8",
+                                List.of("System.Text.Json 8.0.0.0", "Newtonsoft.Json 13.0.0.0"),
+                                List.of()));
+        assertTrue(OsvEcosystem.components(net).isEmpty());
+    }
+
+    private static AnalysisResult versions(VersionInfo... versions) {
+        return new AnalysisResult(
+                "CW-sha", 10, ModuleKind.WASM, 1, false, List.of(), List.of(), List.of(),
+                List.of(), 0, new Limits(0, -1), new Limits(0, -1), -1, List.of(), "", "",
+                List.of(versions), List.of(), List.of(), null);
+    }
+
+    @Test
+    void sendsPublicPackagesOnly() {
+        VersionDetector detector = new VersionDetector(new Deadline(10_000));
+        detector.scan("/c/registry/src/index.crates.io-6f17d22bba15001f/serde-1.0.1/a.rs", 0);
+        detector.scan("/c/registry/src/crimsonwall.com-0123/crimson-private-1.0.0/a.rs", 1);
+        detector.scan("/home/crimson/rust/deps/crimson-own-1.0.0/a.rs", 2);
+        detector.scan("node_modules/@crimson-internal/auth@1.0.0/index.js", 3);
+        detector.scan("node_modules/crimson-app@1.0.0/index.js", 4);
+        detector.scan("node_modules/lodash@4.17.20/index.js", 5);
+        detector.scan("https://unpkg.com/crimson-public@2.0.0/index.js", 6);
+        detector.add("git.crimsonwall.com/client/portal", "v1.4.0", "go main module", "high", 7);
+        detector.add("git.crimsonwall.com/client/lib", "v1.0.0", "go build info", "high", 8);
+        detector.add("golang.org/x/net", "v0.1.0", "go build info", "high", 9);
+        List<String> names =
+                OsvEcosystem.components(versions(detector.results().toArray(VersionInfo[]::new)))
+                        .stream()
+                        .map(Component::name)
+                        .sorted()
+                        .toList();
+        assertEquals(List.of("crimson-public", "golang.org/x/net", "lodash", "serde"), names);
+    }
+
+    @Test
+    void theDenyListStopsNames() {
+        assertEquals(1, OsvEcosystem.components(rustResult(), List.of("crimson-")).size());
+    }
+
+    @Test
+    void doesNotCacheAResponseThatIsNotAnAnswer() {
+        for (String bad :
+                List.of("<html>CW portal</html>", "{}", "{\"results\":[{}]}", "{\"results\":1}")) {
+            OsvCache cache = new OsvCache(null, 7);
+            new OsvClient(new FakeTransport(bad), cache).lookup(rustResult());
+            for (Component c : OsvEcosystem.components(rustResult())) {
+                assertNull(cache.get(c.key()), bad);
+            }
+        }
     }
 
     @Test

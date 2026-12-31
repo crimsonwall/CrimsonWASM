@@ -24,6 +24,7 @@ import java.util.List;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 
 /** The assembly, its references and its user strings. */
 @SuppressWarnings("serial")
@@ -32,6 +33,8 @@ final class DotNetTab extends DetailTab {
     private final JTextArea info = new JTextArea(6, 20);
     private final RowsModel references = new RowsModel(Ui.columns("reference"), null);
     private final RowsModel strings = new RowsModel(Ui.columns("value"), null);
+
+    private int version;
 
     DotNetTab(WasmPanel owner) {
         super(owner);
@@ -50,6 +53,7 @@ final class DotNetTab extends DetailTab {
 
     @Override
     void show(ModuleView view) {
+        int job = ++version;
         DotNetInfo d = view == null || view.result() == null ? null : view.result().dotNet();
         if (d == null) {
             info.setText("");
@@ -69,6 +73,17 @@ final class DotNetTab extends DetailTab {
         List<String> refs = d.references();
         references.set(refs.size(), (r, c) -> refs.get(r));
         List<String> user = d.userStrings();
-        strings.set(user.size(), (r, c) -> view.shown(user.get(r)));
+        strings.clear();
+        // There can be many user strings. Mask them in the background.
+        owner.background(
+                () -> {
+                    List<String> safe = user.stream().map(view::shown).toList();
+                    SwingUtilities.invokeLater(
+                            () -> {
+                                if (job == version) {
+                                    strings.set(safe.size(), (r, c) -> safe.get(r));
+                                }
+                            });
+                });
     }
 }

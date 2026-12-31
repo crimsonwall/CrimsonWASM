@@ -52,6 +52,12 @@ public record Rule(
         double entropy,
         boolean enabled) {
 
+    /** Returns a copy of this rule that is enabled. */
+    public Rule on() {
+        return new Rule(
+                id, title, category, severity, pattern, keywords, group, mask, entropy, true);
+    }
+
     /**
      * Reads rules from JSON text. Use this to import user rules.
      *

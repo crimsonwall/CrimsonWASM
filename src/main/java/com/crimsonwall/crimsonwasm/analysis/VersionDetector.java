@@ -32,6 +32,16 @@ import java.util.regex.Pattern;
 /** Finds component versions. The library signatures come from signatures.json. */
 public final class VersionDetector {
 
+    /** The version sources. The OSV lookup reads them. */
+    public static final String CARGO_PUBLIC = "cargo path";
+
+    public static final String CARGO_OTHER = "cargo path (not public)";
+    public static final String NPM_PATH = "package path";
+    public static final String NPM_CDN = "public cdn path";
+    public static final String GO_DEPENDENCY = "go build info";
+    public static final String GO_MAIN = "go main module";
+    public static final String GO_REPLACED = "go replaced module";
+
     private static final int MAX_VERSIONS = 1_000;
     private static final int MAX_GENERIC = 50;
     private static final int MAX_PER_STRING = 200;
@@ -48,13 +58,13 @@ public final class VersionDetector {
 
     private static final Pattern CARGO =
             Pattern.compile(
-                    "(?:registry[/\\\\]src[/\\\\][^/\\\\]{1,100}+|[/\\\\]rust[/\\\\]deps)[/\\\\]"
+                    "(?:registry[/\\\\]src[/\\\\]([^/\\\\]{1,100}+)|[/\\\\]rust[/\\\\]deps)[/\\\\]"
                             + "([A-Za-z0-9_-]{1,64}?)-(\\d{1,6}+\\.\\d{1,6}+\\.\\d{1,6}+"
                             + "(?:[-+][0-9A-Za-z.+-]{1,40}?)?)[/\\\\]");
 
     private static final Pattern NPM =
             Pattern.compile(
-                    "(?:node_modules/|/npm/|unpkg\\.com/|esm\\.sh/)(?:\\.pnpm/)?"
+                    "(node_modules/|/npm/|unpkg\\.com/|esm\\.sh/)(?:\\.pnpm/)?"
                             + "((?:@[a-z0-9._-]{1,60}+[/+])?[a-z0-9._-]{1,60}+)@"
                             + "(\\d{1,6}+\\.\\d{1,6}+\\.\\d{1,6}+)");
 
@@ -187,16 +197,16 @@ public final class VersionDetector {
                 Matcher m = matcher(CARGO, value);
                 for (int n = 0; n < MAX_PER_STRING && m.find(); n++) {
                     cargo = true;
-                    add(m.group(1), m.group(2), "cargo path", "high", offset + m.start());
+                    add(m.group(2), m.group(3), cargoSource(value, m), "high", offset + m.start());
                 }
             }
             if (lower.indexOf('@') >= 0) {
                 Matcher m = matcher(NPM, value);
                 for (int n = 0; n < MAX_PER_STRING && m.find(); n++) {
                     add(
-                            m.group(1).replace('+', '/'),
-                            m.group(2),
-                            "package path",
+                            m.group(2).replace('+', '/'),
+                            m.group(3),
+                            npmSource(value, m),
                             "medium",
                             offset + m.start());
                 }
@@ -212,6 +222,34 @@ public final class VersionDetector {
         } catch (BoundedCharSequence.LimitException | StackOverflowError e) {
             // The string is too hard for the pattern. The other strings still count.
         }
+    }
+
+    /**
+     * Tells if a Cargo path shows a public crate. A private registry and a local folder are not
+     * public. Only a public crate name can leave ZAP.
+     */
+    private static String cargoSource(String value, Matcher m) {
+        String index = m.group(1);
+        boolean open =
+                index == null
+                        // The standard library build uses this absolute path.
+                        ? m.start() == 0 || !isPathChar(value.charAt(m.start() - 1))
+                        : index.startsWith("index.crates.io-")
+                                || index.startsWith("github.com-1ecc6299db9ec823");
+        return open ? CARGO_PUBLIC : CARGO_OTHER;
+    }
+
+    /** Tells if a package path shows a public CDN, which proves that the package is public. */
+    private static String npmSource(String value, Matcher m) {
+        boolean cdn =
+                ("unpkg.com/".equals(m.group(1)) || "esm.sh/".equals(m.group(1)))
+                        && (m.start() == 0 || value.charAt(m.start() - 1) == '/');
+        return cdn ? NPM_CDN : NPM_PATH;
+    }
+
+    /** Tells if a character can be a part of a path. */
+    private static boolean isPathChar(char c) {
+        return Character.isLetterOrDigit(c) || "_./\\-".indexOf(c) >= 0;
     }
 
     /** Makes a matcher with a read limit. */

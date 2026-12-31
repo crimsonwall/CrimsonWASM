@@ -33,7 +33,20 @@ record ModuleView(
         Masker masker,
         boolean reveal,
         List<ModuleEntry> others,
-        AnalysisResult previous) {
+        AnalysisResult previous,
+        Masker previousMasker) {
+
+    /** Makes a view that uses one masker for both results. */
+    ModuleView(
+            ModuleEntry entry,
+            AnalysisResult result,
+            byte[] data,
+            Masker masker,
+            boolean reveal,
+            List<ModuleEntry> others,
+            AnalysisResult previous) {
+        this(entry, result, data, masker, reveal, others, previous, masker);
+    }
 
     /** Returns the text, masked unless the user asked to see secrets. */
     String shown(String text) {

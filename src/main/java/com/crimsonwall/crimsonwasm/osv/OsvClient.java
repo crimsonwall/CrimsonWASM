@@ -65,7 +65,19 @@ public final class OsvClient {
      * @return the findings, never null
      */
     public List<Finding> lookup(AnalysisResult result) {
-        List<Component> components = OsvEcosystem.components(result);
+        return lookup(result, List.of());
+    }
+
+    /**
+     * Returns one finding for each component that has a known vulnerability. Names that start with a
+     * denied prefix do not leave ZAP.
+     *
+     * @param result the analysis result
+     * @param deny lower-case name prefixes
+     * @return the findings, never null
+     */
+    public List<Finding> lookup(AnalysisResult result, List<String> deny) {
+        List<Component> components = OsvEcosystem.components(result, deny);
         if (components.isEmpty()) {
             return List.of();
         }
@@ -108,9 +120,15 @@ public final class OsvClient {
             LOGGER.warn("OSV request failed. No new request for 5 minutes: {}", e.getMessage());
             return;
         }
-        List<List<String>> results = parse(text, batch.size());
+        List<List<String>> results = parse(text);
+        // A proxy or portal page is not an answer. Do not cache "no vulnerability" for it.
+        if (results == null || results.size() != batch.size()) {
+            pausedUntil = System.currentTimeMillis() + COOLDOWN_MILLIS;
+            LOGGER.warn("OSV sent no usable answer. No new request for 5 minutes.");
+            return;
+        }
         for (int i = 0; i < batch.size(); i++) {
-            List<String> ids = i < results.size() ? results.get(i) : List.of();
+            List<String> ids = results.get(i);
             answers.put(batch.get(i).key(), ids);
             cache.put(batch.get(i).key(), ids);
         }
@@ -131,15 +149,18 @@ public final class OsvClient {
         return sb.append("]}").toString();
     }
 
-    /** Reads the vulnerability ids from the batch response, one list for each query. */
-    private static List<List<String>> parse(String text, int expected) {
-        List<List<String>> out = new ArrayList<>();
+    /** Reads the vulnerability ids of each query. Returns null when the response is not valid. */
+    private static List<List<String>> parse(String text) {
         try {
             Object root = Json.parse(text);
             if (root instanceof Map<?, ?> map && map.get("results") instanceof List<?> results) {
+                List<List<String>> out = new ArrayList<>();
                 for (Object item : results) {
+                    if (!(item instanceof Map<?, ?> r)) {
+                        return null;
+                    }
                     List<String> ids = new ArrayList<>();
-                    if (item instanceof Map<?, ?> r && r.get("vulns") instanceof List<?> vulns) {
+                    if (r.get("vulns") instanceof List<?> vulns) {
                         for (Object v : vulns) {
                             if (v instanceof Map<?, ?> vuln && vuln.get("id") != null) {
                                 ids.add(vuln.get("id").toString());
@@ -148,11 +169,12 @@ public final class OsvClient {
                     }
                     out.add(ids);
                 }
+                return out;
             }
         } catch (RuntimeException e) {
             LOGGER.debug("Cannot read the OSV response: {}", e.getMessage());
         }
-        return out;
+        return null;
     }
 
     /** Builds a finding for one vulnerable component. */
