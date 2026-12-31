@@ -79,7 +79,7 @@ public class OptionsWasmPanel extends AbstractParamPanel {
     private final JCheckBox dark = new JCheckBox(Msg.get("options.dark"));
     private final JCheckBox osv = new JCheckBox(Msg.get("options.osv"));
     private final JSpinner osvCache = spinner(1, 365);
-    private final JTextField folder = new JTextField(36);
+    private final JTextField folder = new JTextField(20);
     private final Map<AlertType, JCheckBox> alerts = new EnumMap<>(AlertType.class);
     private final DefaultTableModel rules =
             new DefaultTableModel(Ui.columns("enabled", "name", "severity", "regex"), 0) {
@@ -89,18 +89,18 @@ public class OptionsWasmPanel extends AbstractParamPanel {
                 }
             };
     private final JTable ruleTable = new JTable(rules);
-    private final JTextArea disabled = new JTextArea(4, 30);
-    private final JTextArea enabled = new JTextArea(4, 30);
-    private final JTextArea osvDeny = new JTextArea(4, 36);
+    private final JTextArea disabled = new JTextArea(4, 20);
+    private final JTextArea enabled = new JTextArea(4, 20);
+    private final JTextArea osvDeny = new JTextArea(4, 20);
 
     public OptionsWasmPanel(ExtensionCrimsonWasm extension) {
         this.extension = extension;
-        setName("CrimsonWasm");
+        setName("Crimson Wasm");
         setLayout(new BorderLayout());
         JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab(Msg.get("options.general"), general());
+        tabs.addTab(Msg.get("options.general"), scrollable(general()));
         tabs.addTab(Msg.get("options.rules"), rulesPanel());
-        tabs.addTab(Msg.get("options.alerts"), alertsPanel());
+        tabs.addTab(Msg.get("options.alerts"), scrollable(alertsPanel()));
         add(tabs, BorderLayout.CENTER);
     }
 
@@ -115,10 +115,25 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         c.insets = new Insets(2, 4, 2, 4);
         if (key != null) {
             panel.add(new JLabel(Msg.get(key)), c);
+            c.gridx = 1;
+        } else {
+            // A part without a label gets the full width. Long text then fits the window.
+            c.gridx = 0;
+            c.gridwidth = 2;
+            if (component instanceof WrapText) {
+                c.fill = GridBagConstraints.HORIZONTAL;
+            }
         }
-        c.gridx = 1;
         c.weightx = 1;
         panel.add(component, c);
+    }
+
+    /** Puts a tab in a scroll pane. A small window then keeps all parts in reach. */
+    private static JScrollPane scrollable(JPanel panel) {
+        JScrollPane scroll = new JScrollPane(panel);
+        scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
     }
 
     private JPanel general() {
@@ -134,13 +149,15 @@ public class OptionsWasmPanel extends AbstractParamPanel {
         row(panel, y++, "options.derivedKb", derivedKb);
         row(panel, y++, "options.folder", folder);
         row(panel, y++, null, Ui.button("options.browse", e -> browse()));
-        row(panel, y++, null, new JLabel(Msg.get("options.folderNote")));
+        row(panel, y++, null, new WrapText(Msg.get("options.folderNote")));
         row(panel, y++, "options.storeLimit", storeLimit);
         row(panel, y++, null, masking);
         row(panel, y++, null, dark);
         row(panel, y++, null, osv);
         row(panel, y++, "options.osvcache", osvCache);
-        row(panel, y, "options.osvDeny", new JScrollPane(osvDeny));
+        // The label is long, so the list goes below it.
+        row(panel, y++, null, new WrapText(Msg.get("options.osvDeny")));
+        row(panel, y, null, new JScrollPane(osvDeny));
         return panel;
     }
 
@@ -198,7 +215,7 @@ public class OptionsWasmPanel extends AbstractParamPanel {
     /** Puts a label above a text area. */
     private static JPanel titled(String key, JTextArea area) {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.add(new JLabel(Msg.get(key)), BorderLayout.NORTH);
+        panel.add(new WrapText(Msg.get(key)), BorderLayout.NORTH);
         panel.add(new JScrollPane(area), BorderLayout.CENTER);
         return panel;
     }
@@ -342,7 +359,7 @@ public class OptionsWasmPanel extends AbstractParamPanel {
                     JOptionPane.showConfirmDialog(
                                     this,
                                     Msg.get("options.move"),
-                                    "CrimsonWasm",
+                                    "Crimson Wasm",
                                     JOptionPane.YES_NO_OPTION)
                             == JOptionPane.YES_OPTION;
             changeFolder(core, target, move);

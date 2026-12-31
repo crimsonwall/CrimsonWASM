@@ -59,7 +59,7 @@ public final class WasmProxyListener implements ProxyListener {
                     Intake.probe(
                             msg, ref == null ? 0 : ref.getHistoryId(), "proxy", core::knowsUrl));
         } catch (RuntimeException e) {
-            LOGGER.warn("CrimsonWasm cannot check a response", e);
+            LOGGER.warn("Crimson Wasm cannot check a response", e);
         }
         return true;
     }

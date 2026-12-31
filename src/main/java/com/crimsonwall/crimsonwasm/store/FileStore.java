@@ -67,7 +67,7 @@ public final class FileStore {
         }
         this.problem = check(folder);
         if (problem != null) {
-            LOGGER.warn("CrimsonWasm does not store module files: {}", problem);
+            LOGGER.warn("Crimson Wasm does not store module files: {}", problem);
         }
     }
 
@@ -135,7 +135,7 @@ public final class FileStore {
             return true;
         }
         if (usedBytes() + data.length > limit) {
-            LOGGER.warn("The module store is full. CrimsonWasm did not save {}", sha);
+            LOGGER.warn("The module store is full. Crimson Wasm did not save {}", sha);
             return false;
         }
         Path temp = null;

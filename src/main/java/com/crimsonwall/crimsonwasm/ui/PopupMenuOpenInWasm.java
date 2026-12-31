@@ -31,6 +31,7 @@ public class PopupMenuOpenInWasm extends PopupMenuItemHttpMessageContainer {
 
     public PopupMenuOpenInWasm(ExtensionCrimsonWasm extension) {
         super(Msg.get("popup.open"));
+        setIcon(ExtensionCrimsonWasm.getIcon());
         this.extension = extension;
     }
 

@@ -143,7 +143,8 @@ public class WasmPanel extends AbstractPanel {
 
     public WasmPanel(ExtensionCrimsonWasm extension) {
         this.extension = extension;
-        setName("CrimsonWasm");
+        setName("Crimson Wasm");
+        setIcon(ExtensionCrimsonWasm.getIcon());
         setLayout(new BorderLayout());
 
         moduleTable =
@@ -246,7 +247,7 @@ public class WasmPanel extends AbstractPanel {
                         try {
                             work.run();
                         } catch (RuntimeException e) {
-                            LOGGER.warn("CrimsonWasm background work failed", e);
+                            LOGGER.warn("Crimson Wasm background work failed", e);
                         }
                     });
         } catch (RejectedExecutionException e) {
@@ -264,7 +265,7 @@ public class WasmPanel extends AbstractPanel {
                         try {
                             work.accept(cancelled::get);
                         } catch (RuntimeException e) {
-                            LOGGER.warn("CrimsonWasm export failed", e);
+                            LOGGER.warn("Crimson Wasm export failed", e);
                         } finally {
                             exports.end(cancelled);
                             // Another export can still run, so keep the button on for it.
@@ -573,12 +574,12 @@ public class WasmPanel extends AbstractPanel {
     }
 
     private void message(String text) {
-        JOptionPane.showMessageDialog(this, text, "CrimsonWasm", JOptionPane.INFORMATION_MESSAGE);
+        JOptionPane.showMessageDialog(this, text, "Crimson Wasm", JOptionPane.INFORMATION_MESSAGE);
     }
 
     private boolean confirm(String text) {
         return JOptionPane.showConfirmDialog(
-                        this, text, "CrimsonWasm", JOptionPane.OK_CANCEL_OPTION)
+                        this, text, "Crimson Wasm", JOptionPane.OK_CANCEL_OPTION)
                 == JOptionPane.OK_OPTION;
     }
 

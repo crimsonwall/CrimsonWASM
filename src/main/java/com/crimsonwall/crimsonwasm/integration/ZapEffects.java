@@ -207,7 +207,7 @@ public class ZapEffects implements Effects {
                 location.url(),
                 same ? job.requestHeader() : "",
                 same ? job.responseHeader() : "",
-                "CrimsonWasm: ZAP did not keep this body.\nSHA-256: "
+                "Crimson Wasm: ZAP did not keep this body.\nSHA-256: "
                         + (entry.isPlaceholder() ? "not known" : entry.id())
                         + "\nSize: "
                         + entry.size()
@@ -235,7 +235,7 @@ public class ZapEffects implements Effects {
                             msg);
             ref.addTag(TAG_DERIVED);
             ref.setNote(
-                    "CrimsonWasm derived record. It was never on the network. SHA-256: "
+                    "Crimson Wasm derived record. It was never on the network. SHA-256: "
                             + entry.id());
             ExtensionHistory history =
                     Control.getSingleton()

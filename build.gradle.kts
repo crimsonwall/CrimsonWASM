@@ -10,7 +10,7 @@ plugins {
 description = "Finds and analyses WebAssembly and .NET client binaries in ZAP traffic: detection, metadata, strings, secrets, versions, debug data, WAT view and an inventory."
 
 zapAddOn {
-    addOnName.set("CrimsonWasm")
+    addOnName.set("Crimson Wasm")
     addOnStatus.set(AddOnStatus.ALPHA)
 
     manifest {

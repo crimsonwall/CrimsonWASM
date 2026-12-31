@@ -59,7 +59,7 @@ public final class WasmSenderListener implements HttpSenderListener {
                 core.offer(Intake.probe(msg, 0, "zap sender", core::knowsUrl));
             }
         } catch (RuntimeException e) {
-            LOGGER.warn("CrimsonWasm cannot check a response", e);
+            LOGGER.warn("Crimson Wasm cannot check a response", e);
         }
     }
 }

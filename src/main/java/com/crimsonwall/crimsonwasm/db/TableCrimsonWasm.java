@@ -437,7 +437,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
                 }
             }
         } catch (SQLException ex) {
-            LOGGER.warn("Cannot read the CrimsonWasm tables", ex);
+            LOGGER.warn("Cannot read the Crimson Wasm tables", ex);
         }
         return new ArrayList<>(modules.values());
     }
@@ -479,7 +479,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
             st.executeUpdate("DELETE FROM " + FINDING);
             st.executeUpdate("DELETE FROM " + MODULE);
         } catch (SQLException ex) {
-            LOGGER.warn("Cannot clear the CrimsonWasm tables", ex);
+            LOGGER.warn("Cannot clear the Crimson Wasm tables", ex);
         }
     }
 }

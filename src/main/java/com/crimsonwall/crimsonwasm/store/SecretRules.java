@@ -297,7 +297,7 @@ public final class SecretRules {
         try {
             Files.createDirectories(file.getParent());
             try (OutputStream out = Files.newOutputStream(file)) {
-                p.storeToXML(out, "CrimsonWasm secret rules");
+                p.storeToXML(out, "Crimson Wasm secret rules");
             }
         } catch (IOException e) {
             LOGGER.warn("Cannot save the secret rules", e);

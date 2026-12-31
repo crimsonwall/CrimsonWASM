@@ -70,7 +70,7 @@ public final class WasmSettings {
         try (InputStream in = Files.newInputStream(file())) {
             values.loadFromXML(in);
         } catch (IOException e) {
-            LOGGER.warn("Cannot read the CrimsonWasm settings", e);
+            LOGGER.warn("Cannot read the Crimson Wasm settings", e);
         }
     }
 
@@ -79,10 +79,10 @@ public final class WasmSettings {
         try {
             Files.createDirectories(home);
             try (OutputStream out = Files.newOutputStream(file())) {
-                values.storeToXML(out, "CrimsonWasm");
+                values.storeToXML(out, "Crimson Wasm");
             }
         } catch (IOException e) {
-            LOGGER.warn("Cannot save the CrimsonWasm settings", e);
+            LOGGER.warn("Cannot save the Crimson Wasm settings", e);
         }
     }
 

@@ -17,6 +17,8 @@
  */
 package com.crimsonwall.crimsonwasm;
 
+import org.zaproxy.zap.utils.DisplayUtils;
+import javax.swing.ImageIcon;
 import com.crimsonwall.crimsonwasm.api.CrimsonWasmApi;
 import com.crimsonwall.crimsonwasm.capture.HistoryScanner;
 import com.crimsonwall.crimsonwasm.capture.Intake;
@@ -133,7 +135,7 @@ public class ExtensionCrimsonWasm extends ExtensionAdaptor {
         try {
             table.databaseOpen(db.getDatabaseServer());
         } catch (Exception e) {
-            LOGGER.warn("Cannot connect the CrimsonWasm tables. The inventory is not saved.", e);
+            LOGGER.warn("Cannot connect the Crimson Wasm tables. The inventory is not saved.", e);
             table.close();
         }
         if (core != null) {
@@ -192,7 +194,7 @@ public class ExtensionCrimsonWasm extends ExtensionAdaptor {
 
     @Override
     public String getUIName() {
-        return "CrimsonWasm";
+        return "Crimson Wasm";
     }
 
     @Override
@@ -322,5 +324,14 @@ public class ExtensionCrimsonWasm extends ExtensionAdaptor {
         public void sessionModeChanged(Control.Mode mode) {
             // Refetch reads the mode when the user starts it.
         }
+    }
+
+    /** Returns the icon of the add-on, for the work tab and the menu item. */
+    public static ImageIcon getIcon() {
+        return new ImageIcon(
+                DisplayUtils.getScaledIcon(
+                                ExtensionCrimsonWasm.class.getResource(
+                                        "resources/crimsonwasm-icon.png"))
+                        .getImage());
     }
 }

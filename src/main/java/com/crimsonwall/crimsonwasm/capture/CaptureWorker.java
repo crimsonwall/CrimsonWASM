@@ -122,7 +122,7 @@ public final class CaptureWorker {
                 processor.accept(job);
             } catch (Throwable t) {
                 // One bad module must not stop the worker.
-                LOGGER.warn("CrimsonWasm cannot process {}", job.url(), t);
+                LOGGER.warn("Crimson Wasm cannot process {}", job.url(), t);
             } finally {
                 synchronized (this) {
                     busy = false;

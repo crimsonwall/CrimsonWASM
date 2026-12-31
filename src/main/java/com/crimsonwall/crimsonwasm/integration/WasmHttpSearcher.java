@@ -56,7 +56,7 @@ public class WasmHttpSearcher implements HttpSearcher {
 
     @Override
     public String getName() {
-        return "CrimsonWasm";
+        return "Crimson Wasm";
     }
 
     @Override
@@ -71,7 +71,7 @@ public class WasmHttpSearcher implements HttpSearcher {
         long end = System.currentTimeMillis() + SEARCH_MILLIS;
         for (ModuleEntry entry : core.inventory().modules()) {
             if (System.currentTimeMillis() > end) {
-                LOGGER.warn("CrimsonWasm search stopped at the time limit. Results are not complete.");
+                LOGGER.warn("Crimson Wasm search stopped at the time limit. Results are not complete.");
                 break;
             }
             if (entry.state() != ModuleState.ANALYSED || results.size() >= max) {

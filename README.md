@@ -1,4 +1,4 @@
-# CrimsonWasm
+# Crimson Wasm
 
 A [ZAP](https://www.zaproxy.org/) add-on that finds and analyses WebAssembly and .NET client
 binaries in proxied traffic.
@@ -9,7 +9,7 @@ Web applications ship more logic as WebAssembly and as Blazor WebAssembly. ZAP s
 as opaque binary bodies, and it does not store a body larger than 16 MB. A tester then cannot see
 what the module contains or where it was served.
 
-CrimsonWasm captures each module from the proxy, including modules larger than the history limit,
+Crimson Wasm captures each module from the proxy, including modules larger than the history limit,
 and analyses it. It shows the metadata, strings, secrets, versions and debug data, decodes
 functions to WebAssembly text, reads .NET assembly metadata, and keeps an inventory of every
 module and where it was seen. The decoded content is available to other add-ons and to the ZAP API.
@@ -31,7 +31,7 @@ module and where it was seen. The decoded content is available to other add-ons 
 - **Versions**: reads the `producers` section, Cargo paths, Go build information and known library
   signatures.
 - **Known vulnerabilities**: checks Rust, Go and npm component versions against
-  [OSV](https://osv.dev). It is off by default. Turn it on in **Tools > Options > CrimsonWasm**.
+  [OSV](https://osv.dev). It is off by default. Turn it on in **Tools > Options > Crimson Wasm**.
   It sends package names and versions to `api.osv.dev`, through the ZAP network options. It sends
   only packages that are known to be public: crates from the crates.io registry, npm packages from
   a public list or a public CDN path, and Go modules with a public prefix. You can add a deny list

@@ -2,7 +2,11 @@
 
 All notable changes to CrimsonWasm are documented in this file.
 
-## Unreleased
+## [0.1.3] - 2026-12-31
+
+### Changed
+
+- The add-on display name now reads "Crimson Wasm" (a space after "Crimson") everywhere it is shown: menus, tabs, dialogs, help and the options title.
 
 ### Security
 - The add-on now collects every secret value in a module. It hides each copy of a value in tabs,
@@ -30,6 +34,8 @@ All notable changes to CrimsonWasm are documented in this file.
 - You can cancel a running export.
 
 ### Fixed
+- The options page fits the options window. The **Module folder** field and long labels are no longer cut.
+- The work tab and the **Open in CrimsonWasm** menu item have an icon.
 - Large texts mask much faster. Old filter and view jobs stop when you change the selection.
 - A new URL or host is recorded and gets its alert after the location limit.
 - A second export no longer removes the cancel of the first export.
