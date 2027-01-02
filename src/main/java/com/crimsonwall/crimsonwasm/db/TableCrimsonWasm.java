@@ -31,6 +31,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.function.Supplier;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +41,8 @@ import net.sf.json.JSONObject;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.parosproxy.paros.db.DatabaseException;
+import org.parosproxy.paros.db.DatabaseServer;
+import org.parosproxy.paros.db.DatabaseUnsupportedException;
 import org.parosproxy.paros.db.DbUtils;
 import org.parosproxy.paros.db.paros.ParosAbstractTable;
 
@@ -57,6 +60,41 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
     static final String FINDING = "CRIMSONWASM_FINDING";
 
     private Connection conn;
+
+    /** Gives the database server that ZAP uses now. It is null until {@link #follow}. */
+    private Supplier<DatabaseServer> current;
+
+    /** The database server that the table was connected to, or tried to connect to. */
+    private DatabaseServer connected;
+
+    /**
+     * Makes the table connect again when ZAP has a new database server. ZAP removes all database
+     * listeners when it closes a database. After a snapshot it tells no extension.
+     */
+    public synchronized void follow(Supplier<DatabaseServer> server) {
+        current = server;
+    }
+
+    @Override
+    public synchronized void databaseOpen(DatabaseServer server)
+            throws DatabaseException, DatabaseUnsupportedException {
+        // One try for each server. A failure must not repeat at each call.
+        connected = server;
+        super.databaseOpen(server);
+    }
+
+    /** Connects to the present database when it is not the one of the connection. */
+    private void reconnectWhenReplaced() {
+        DatabaseServer now = current == null ? null : current.get();
+        if (now == null || now == connected) {
+            return;
+        }
+        try {
+            databaseOpen(now);
+        } catch (DatabaseException | DatabaseUnsupportedException e) {
+            LOGGER.warn("Cannot connect the Crimson Wasm tables to the new database", e);
+        }
+    }
 
     @Override
     protected synchronized void reconnect(Connection connection) throws DatabaseException {
@@ -109,11 +147,13 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     /** Returns true after the table connects and before {@link #close()}. */
     public synchronized boolean isConnected() {
+        reconnectWhenReplaced();
         return conn != null;
     }
 
     public synchronized void close() {
         conn = null;
+        current = null;
     }
 
     private static String cut(String value, int max) {
@@ -146,6 +186,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     @Override
     public synchronized void save(ModuleEntry e) {
+        reconnectWhenReplaced();
         if (conn == null) {
             return;
         }
@@ -158,6 +199,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     @Override
     public synchronized void saveSighting(ModuleEntry e, Location l, boolean added) {
+        reconnectWhenReplaced();
         if (conn == null) {
             return;
         }
@@ -170,6 +212,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     @Override
     public synchronized void replaceLocation(ModuleEntry e, Location removed, Location added) {
+        reconnectWhenReplaced();
         if (conn == null) {
             return;
         }
@@ -365,6 +408,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     @Override
     public synchronized List<ModuleEntry> load() {
+        reconnectWhenReplaced();
         Map<String, ModuleEntry> modules = new LinkedHashMap<>();
         if (conn == null) {
             return new ArrayList<>();
@@ -444,6 +488,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     @Override
     public synchronized void delete(String id) {
+        reconnectWhenReplaced();
         if (conn == null) {
             return;
         }
@@ -471,6 +516,7 @@ public class TableCrimsonWasm extends ParosAbstractTable implements InventorySto
 
     @Override
     public synchronized void deleteAll() {
+        reconnectWhenReplaced();
         if (conn == null) {
             return;
         }

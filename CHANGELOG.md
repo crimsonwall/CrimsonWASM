@@ -2,6 +2,18 @@
 
 All notable changes to CrimsonWasm are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Grey buttons have the colours of the panel also with the ZAP look (FlatLaf). They were white.
+- The tab with the keyboard focus is readable in the dark theme with the ZAP look (FlatLaf).
+- Modules and findings that you add after "Snapshot session" are saved.
+
+### Added
+
+- MCP tools for AI clients. They load only when the ZAP MCP add-on is installed. Results are redacted.
+
 ## [0.1.3] - 2026-12-31
 
 ### Changed

@@ -134,6 +134,8 @@ public class ExtensionCrimsonWasm extends ExtensionAdaptor {
         database = db;
         try {
             table.databaseOpen(db.getDatabaseServer());
+            // A snapshot closes the database and opens it again, with no call to this method.
+            table.follow(db::getDatabaseServer);
         } catch (Exception e) {
             LOGGER.warn("Cannot connect the Crimson Wasm tables. The inventory is not saved.", e);
             table.close();

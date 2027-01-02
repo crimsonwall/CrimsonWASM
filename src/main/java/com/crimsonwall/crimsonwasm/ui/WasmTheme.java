@@ -24,6 +24,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
@@ -166,6 +167,14 @@ public final class WasmTheme {
                 || component instanceof JToggleButton && !(component instanceof JCheckBox)) {
             component.setBackground(button);
             component.setForeground(buttonText);
+            // FlatLaf paints a grey button white. Give it the colours of the theme. Other looks
+            // ignore this.
+            ((JComponent) component)
+                    .putClientProperty(
+                            "FlatLaf.style",
+                            dark
+                                    ? "disabledBackground: #32363e; disabledText: #7d8592"
+                                    : "disabledBackground: #f3f3f7; disabledText: #969aa4");
         } else if (component instanceof JComboBox || component instanceof JList) {
             component.setBackground(field);
             component.setForeground(fieldText);
@@ -181,6 +190,17 @@ public final class WasmTheme {
             component.setForeground(color(Role.PUNCTUATION));
         } else if (component instanceof JLabel || component instanceof JCheckBox) {
             component.setForeground(buttonText);
+        }
+        if (component instanceof JTabbedPane tabs) {
+            // The look has light colours for focus and mouse. Light text is not readable on them.
+            tabs.putClientProperty(
+                    "FlatLaf.style",
+                    String.format(
+                            "focusColor: #%1$06x; selectedBackground: #%1$06x; "
+                                    + "hoverColor: #%2$06x; selectedForeground: #%3$06x",
+                            background.getRGB() & 0xffffff,
+                            sectionBackground.getRGB() & 0xffffff,
+                            buttonText.getRGB() & 0xffffff));
         }
         if (component instanceof JScrollPane pane) {
             pane.setBorder(BorderFactory.createLineBorder(border));
